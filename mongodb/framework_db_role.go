@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/boolvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -15,6 +16,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -23,6 +25,7 @@ import (
 var dbRolePrivilegeObjectType = types.ObjectType{AttrTypes: map[string]attr.Type{
 	"db":         types.StringType,
 	"collection": types.StringType,
+	"cluster":    types.BoolType,
 	"actions":    types.ListType{ElemType: types.StringType},
 }}
 
@@ -38,6 +41,7 @@ type dbRoleResourceModel struct {
 type dbRolePrivilegeModel struct {
 	Db         types.String `tfsdk:"db"`
 	Collection types.String `tfsdk:"collection"`
+	Cluster    types.Bool   `tfsdk:"cluster"`
 	Actions    types.List   `tfsdk:"actions"`
 }
 
@@ -91,7 +95,7 @@ func (r *dbRoleResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 		},
 		Blocks: map[string]schema.Block{
 			"privilege": schema.SetNestedBlock{
-				MarkdownDescription: "A privilege granted by the role: a set of actions on a database or collection.",
+				MarkdownDescription: "A privilege granted by the role: a set of actions on a database or collection, or on the cluster.",
 				NestedObject: schema.NestedBlockObject{
 					Attributes: map[string]schema.Attribute{
 						"db": schema.StringAttribute{
@@ -101,6 +105,17 @@ func (r *dbRoleResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 						"collection": schema.StringAttribute{
 							Optional:            true,
 							MarkdownDescription: "Collection on which the actions are granted. If empty, the actions are granted on all collections in `db`.",
+						},
+						"cluster": schema.BoolAttribute{
+							Optional:            true,
+							MarkdownDescription: "Set to `true` to grant cluster-wide actions such as `serverStatus`, `listDatabases` or `killop` (the `{ cluster: true }` resource). Omit `db` and `collection` with it, and omit `cluster` for database and collection privileges.",
+							Validators: []validator.Bool{
+								clusterOnlyTrue{},
+								boolvalidator.ConflictsWith(
+									path.MatchRelative().AtParent().AtName("db"),
+									path.MatchRelative().AtParent().AtName("collection"),
+								),
+							},
 						},
 						"actions": schema.ListAttribute{
 							MarkdownDescription: "Privilege actions to grant. See [privilege actions](https://www.mongodb.com/docs/manual/reference/privilege-actions/) for the complete list.",
@@ -331,9 +346,16 @@ func (r *dbRoleResource) readRoleInto(client *mongo.Client, id string, m *dbRole
 		if diags.HasError() {
 			return fmt.Errorf("building privilege actions list")
 		}
+		// A cluster privilege has no db or collection; other privileges leave
+		// cluster null, as they did before the attribute existed.
+		db, collection, cluster := types.StringValue(s.Resource.Db), types.StringValue(s.Resource.Collection), types.BoolNull()
+		if s.Resource.Cluster {
+			db, collection, cluster = types.StringNull(), types.StringNull(), types.BoolValue(true)
+		}
 		obj, diags := types.ObjectValue(dbRolePrivilegeObjectType.AttrTypes, map[string]attr.Value{
-			"db":         types.StringValue(s.Resource.Db),
-			"collection": types.StringValue(s.Resource.Collection),
+			"db":         db,
+			"collection": collection,
+			"cluster":    cluster,
 			"actions":    actionsList,
 		})
 		if diags.HasError() {
@@ -373,6 +395,7 @@ func privilegesFromSet(ctx context.Context, set types.Set) ([]PrivilegeDto, diag
 		privileges = append(privileges, PrivilegeDto{
 			Db:         m.Db.ValueString(),
 			Collection: m.Collection.ValueString(),
+			Cluster:    m.Cluster.ValueBool(),
 			Actions:    actions,
 		})
 	}
@@ -385,4 +408,24 @@ func resourceDatabaseRoleParseId(id string) (string, string, error) {
 		return "", "", err
 	}
 	return parts[1], parts[0], nil
+}
+
+// clusterOnlyTrue rejects cluster = false: a privilege's cluster attribute is
+// either true or omitted, so that state read back from MongoDB matches config.
+type clusterOnlyTrue struct{}
+
+func (clusterOnlyTrue) Description(_ context.Context) string {
+	return "must be true or omitted"
+}
+
+func (v clusterOnlyTrue) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (clusterOnlyTrue) ValidateBool(_ context.Context, req validator.BoolRequest, resp *validator.BoolResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() || req.ConfigValue.ValueBool() {
+		return
+	}
+	resp.Diagnostics.AddAttributeError(req.Path, "Invalid cluster value",
+		"cluster must be true or omitted; omit it for database and collection privileges.")
 }

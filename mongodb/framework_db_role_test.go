@@ -3,6 +3,7 @@ package mongodb
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
@@ -302,4 +303,70 @@ resource "mongodb_db_role" "test" {
   }
 }
 `, dbName, roleName, dbName, dbName)
+}
+
+// TestAccMongoDBRole_clusterPrivilege grants cluster-wide actions alongside a
+// collection privilege, and checks that they read back and import cleanly.
+func TestAccMongoDBRole_clusterPrivilege(t *testing.T) {
+	roleName := acctest.RandomWithPrefix("tf-acc-role")
+	databaseName := acctest.RandomWithPrefix("tf-acc-db")
+	resourceName := "mongodb_db_role.test"
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckMongoDBRoleDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config:      testAccMongoDBRoleClusterPrivilege(databaseName, roleName, `cluster = false`),
+				ExpectError: regexp.MustCompile(`cluster must be true or omitted`),
+			},
+			{
+				Config:      testAccMongoDBRoleClusterPrivilege(databaseName, roleName, "cluster = true\n    db = \"admin\""),
+				ExpectError: regexp.MustCompile(`cannot be specified when`),
+			},
+			{
+				Config: testAccMongoDBRoleClusterPrivilege(databaseName, roleName, `cluster = true`),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckMongoDBRoleExists(resourceName),
+					resource.TestCheckResourceAttr(resourceName, "privilege.#", "2"),
+					resource.TestCheckTypeSetElemNestedAttrs(resourceName, "privilege.*", map[string]string{
+						"cluster":   "true",
+						"actions.#": "2",
+						"actions.0": "listDatabases",
+						"actions.1": "serverStatus",
+					}),
+					resource.TestCheckTypeSetElemNestedAttrs(resourceName, "privilege.*", map[string]string{
+						"db":         databaseName,
+						"collection": "c",
+					}),
+				),
+			},
+			{
+				ResourceName:      resourceName,
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+		},
+	})
+}
+
+func testAccMongoDBRoleClusterPrivilege(dbName, roleName, clusterArgs string) string {
+	return fmt.Sprintf(`
+resource "mongodb_db_role" "test" {
+  database = "admin"
+  name     = %[2]q
+
+  privilege {
+    %[3]s
+    actions = ["listDatabases", "serverStatus"]
+  }
+
+  privilege {
+    db         = %[1]q
+    collection = "c"
+    actions    = ["find"]
+  }
+}
+`, dbName, roleName, clusterArgs)
 }

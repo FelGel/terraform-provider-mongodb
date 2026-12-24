@@ -54,11 +54,13 @@ func (role Role) String() string {
 type PrivilegeDto struct {
 	Db         string   `json:"db"`
 	Collection string   `json:"collection"`
+	Cluster    bool     `json:"cluster"`
 	Actions    []string `json:"actions"`
 }
 
 type Privilege struct {
-	Resource Resource `json:"resource"`
+	// Resource is a Resource, or clusterResource for cluster-wide actions.
+	Resource any      `json:"resource"`
 	Actions  []string `json:"actions"`
 }
 type SingleResultGetUser struct {
@@ -79,6 +81,7 @@ type SingleResultGetRole struct {
 			Resource struct {
 				Db         string `json:"db"`
 				Collection string `json:"collection"`
+				Cluster    bool   `json:"cluster"`
 			} `json:"resource"`
 			Actions []string `json:"actions"`
 		} `json:"privileges"`
@@ -226,6 +229,9 @@ func (privilege Privilege) String() string {
 	return fmt.Sprintf("{ resource : %s , actions : %s }", privilege.Resource, privilege.Actions)
 }
 
+// clusterResource is the privilege resource for cluster-wide actions.
+var clusterResource = bson.D{{Key: "cluster", Value: true}}
+
 type Resource struct {
 	Db         string `json:"db"`
 	Collection string `json:"collection"`
@@ -302,9 +308,13 @@ func createRole(client *mongo.Client, role string, roles []Role, privilege []Pri
 	var privileges []Privilege
 	for _, element := range privilege {
 		var prv Privilege
-		prv.Resource = Resource{
-			Db:         element.Db,
-			Collection: element.Collection,
+		if element.Cluster {
+			prv.Resource = clusterResource
+		} else {
+			prv.Resource = Resource{
+				Db:         element.Db,
+				Collection: element.Collection,
+			}
 		}
 		prv.Actions = element.Actions
 		privileges = append(privileges, prv)
