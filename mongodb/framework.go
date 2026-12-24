@@ -45,6 +45,26 @@ func (p *frameworkProvider) Schema(_ context.Context, _ provider.SchemaRequest, 
 				Optional:            true,
 				MarkdownDescription: "PEM-encoded content of the CA certificate used to verify the MongoDB server over TLS (for example `file(\"ca.pem\")`). Can also be sourced from the `MONGODB_CERT` environment variable.",
 			},
+			"client_certificate": schema.StringAttribute{
+				Optional:            true,
+				MarkdownDescription: "PEM-encoded client certificate the provider presents over TLS, for example `file(\"client.pem\")`. Use it with `client_key`, and with `auth_mechanism = \"MONGODB-X509\"` and `auth_database = \"$external\"` for X.509 authentication. Setting it enables TLS. Can also be sourced from the `MONGODB_CLIENT_CERT` environment variable.",
+			},
+			"client_key": schema.StringAttribute{
+				Optional:            true,
+				Sensitive:           true,
+				MarkdownDescription: "PEM-encoded, unencrypted private key for `client_certificate`. Can also be sourced from the `MONGODB_CLIENT_KEY` environment variable.",
+			},
+			"server_api_version": schema.StringAttribute{
+				Optional:            true,
+				MarkdownDescription: "Declares the [Stable API](https://www.mongodb.com/docs/manual/reference/stable-api/) version the provider uses, currently only `1`. The API is declared non-strict, so user and role management commands keep working.",
+				Validators: []validator.String{
+					stringvalidator.OneOf("1"),
+				},
+			},
+			"app_name": schema.StringAttribute{
+				Optional:            true,
+				MarkdownDescription: "Application name the provider sends to the server; it appears in the server logs, `currentOp` and the profiler.",
+			},
 			"username": schema.StringAttribute{
 				Optional:            true,
 				MarkdownDescription: "Username with which to authenticate to the MongoDB database. Can also be sourced from the `MONGO_USR` environment variable.",
@@ -93,7 +113,7 @@ func (p *frameworkProvider) Schema(_ context.Context, _ provider.SchemaRequest, 
 				Optional:            true,
 				Sensitive:           true,
 				ElementType:         types.StringType,
-				MarkdownDescription: "Additional properties for the selected `auth_mechanism`. For `MONGODB-OIDC` these are the OIDC properties such as `ENVIRONMENT` (e.g. `gcp`, `azure`) and `TOKEN_RESOURCE`; for `MONGODB-AWS`, `AWS_SESSION_TOKEN`.",
+				MarkdownDescription: "Additional properties for the selected `auth_mechanism`. For `MONGODB-OIDC` these are the OIDC properties such as `ENVIRONMENT` (`azure`, `gcp` or `k8s`) and `TOKEN_RESOURCE`; for `MONGODB-AWS`, `AWS_SESSION_TOKEN`.",
 			},
 		},
 	}
@@ -104,6 +124,10 @@ type frameworkProviderModel struct {
 	Host               types.String `tfsdk:"host"`
 	Port               types.String `tfsdk:"port"`
 	Certificate        types.String `tfsdk:"certificate"`
+	ClientCertificate  types.String `tfsdk:"client_certificate"`
+	ClientKey          types.String `tfsdk:"client_key"`
+	ServerAPIVersion   types.String `tfsdk:"server_api_version"`
+	AppName            types.String `tfsdk:"app_name"`
 	Username           types.String `tfsdk:"username"`
 	Password           types.String `tfsdk:"password"`
 	AuthDatabase       types.String `tfsdk:"auth_database"`
@@ -131,6 +155,10 @@ func (p *frameworkProvider) Configure(ctx context.Context, req provider.Configur
 		Host:               strDefault(cfg.Host, envDefault("MONGO_HOST", "127.0.0.1")),
 		Port:               strDefault(cfg.Port, envDefault("MONGO_PORT", "27017")),
 		Certificate:        strDefault(cfg.Certificate, envDefault("MONGODB_CERT", "")),
+		ClientCertificate:  strDefault(cfg.ClientCertificate, envDefault("MONGODB_CLIENT_CERT", "")),
+		ClientKey:          strDefault(cfg.ClientKey, envDefault("MONGODB_CLIENT_KEY", "")),
+		ServerAPIVersion:   cfg.ServerAPIVersion.ValueString(),
+		AppName:            cfg.AppName.ValueString(),
 		Username:           strDefault(cfg.Username, envDefault("MONGO_USR", "")),
 		Password:           strDefault(cfg.Password, envDefault("MONGO_PWD", "")),
 		DB:                 strDefault(cfg.AuthDatabase, "admin"),

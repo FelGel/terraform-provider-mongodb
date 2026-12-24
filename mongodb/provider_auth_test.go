@@ -55,3 +55,73 @@ resource "mongodb_db_user" "test" {
 }
 `, dbName, userName, password)
 }
+
+// TestAccProvider_appNameServerAPI runs user, role, collection and index
+// management with app_name and a (non-strict) Stable API version declared.
+func TestAccProvider_appNameServerAPI(t *testing.T) {
+	dbName := acctest.RandomWithPrefix("tf-acc-db")
+	userName := acctest.RandomWithPrefix("tf-acc-user")
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckMongoDBUserDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderAppNameServerAPI(dbName, userName),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckMongoDBUserExists("mongodb_db_user.test"),
+					resource.TestCheckResourceAttr("mongodb_db_role.test", "privilege.#", "1"),
+					resource.TestCheckResourceAttrSet("mongodb_db_index.test", "id"),
+				),
+			},
+		},
+	})
+}
+
+func testAccProviderAppNameServerAPI(dbName, userName string) string {
+	return fmt.Sprintf(`
+provider "mongodb" {
+  app_name           = "terraform-acc"
+  server_api_version = "1"
+}
+
+resource "mongodb_db_role" "test" {
+  database = %[1]q
+  name     = "tf-acc-role"
+
+  privilege {
+    db         = %[1]q
+    collection = "c"
+    actions    = ["find"]
+  }
+}
+
+resource "mongodb_db_user" "test" {
+  auth_database = %[1]q
+  name          = %[2]q
+  password      = "acc-pass-1"
+
+  role {
+    db   = %[1]q
+    role = mongodb_db_role.test.name
+  }
+}
+
+resource "mongodb_db_collection" "test" {
+  db                  = %[1]q
+  name                = "c"
+  deletion_protection = false
+}
+
+resource "mongodb_db_index" "test" {
+  db         = %[1]q
+  collection = mongodb_db_collection.test.name
+
+  keys {
+    field = "a"
+    value = "1"
+  }
+}
+`, dbName, userName)
+}
