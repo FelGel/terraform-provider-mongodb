@@ -22,6 +22,12 @@ You may want to consider pinning the [provider version](https://developer.hashic
 
 {{ tffile "examples/provider/provider-tls.tf" }}
 
+### X.509 client certificate authentication
+
+`client_certificate` and `client_key` take the PEM-encoded client certificate and its unencrypted private key. With `auth_mechanism = "MONGODB-X509"` the server derives the user from the certificate subject, so `username` can be omitted.
+
+{{ tffile "examples/provider/provider-x509.tf" }}
+
 ### Environment variables
 
 You can also provide your credentials via the `MONGO_HOST`, `MONGO_PORT`, `MONGO_USR` and `MONGO_PWD` environment variables:

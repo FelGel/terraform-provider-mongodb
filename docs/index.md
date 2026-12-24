@@ -51,6 +51,22 @@ provider "mongodb" {
 }
 ```
 
+### X.509 client certificate authentication
+
+`client_certificate` and `client_key` take the PEM-encoded client certificate and its unencrypted private key. With `auth_mechanism = "MONGODB-X509"` the server derives the user from the certificate subject, so `username` can be omitted.
+
+```terraform
+provider "mongodb" {
+  host               = "mongodb.example.com"
+  port               = "27017"
+  certificate        = file(pathexpand("~/.mongodb/ca.pem"))
+  client_certificate = file(pathexpand("~/.mongodb/client.pem"))
+  client_key         = file(pathexpand("~/.mongodb/client-key.pem"))
+  auth_mechanism     = "MONGODB-X509"
+  auth_database      = "$external"
+}
+```
+
 ### Environment variables
 
 You can also provide your credentials via the `MONGO_HOST`, `MONGO_PORT`, `MONGO_USR` and `MONGO_PWD` environment variables:
@@ -92,10 +108,13 @@ provider "mongodb" {
 
 ### Optional
 
+- `app_name` (String) Application name the provider sends to the server; it appears in the server logs, `currentOp` and the profiler.
 - `auth_database` (String) Authentication database where the specified `username` has been created. Defaults to `admin`. Use `$external` with the `MONGODB-X509`, `MONGODB-AWS` and `MONGODB-OIDC` mechanisms.
 - `auth_mechanism` (String) SASL authentication mechanism the provider uses for its own connection, e.g. `SCRAM-SHA-256`, `MONGODB-X509`, `MONGODB-AWS` or `MONGODB-OIDC`. When empty the driver negotiates SCRAM. Can also be sourced from the `MONGO_AUTH_MECHANISM` environment variable. Mechanisms other than SCRAM authenticate against `$external`, so set `auth_database = "$external"` for `MONGODB-X509`, `MONGODB-AWS` and `MONGODB-OIDC`.
-- `auth_mechanism_properties` (Map of String, Sensitive) Additional properties for the selected `auth_mechanism`. For `MONGODB-OIDC` these are the OIDC properties such as `ENVIRONMENT` (e.g. `gcp`, `azure`) and `TOKEN_RESOURCE`; for `MONGODB-AWS`, `AWS_SESSION_TOKEN`.
+- `auth_mechanism_properties` (Map of String, Sensitive) Additional properties for the selected `auth_mechanism`. For `MONGODB-OIDC` these are the OIDC properties such as `ENVIRONMENT` (`azure`, `gcp` or `k8s`) and `TOKEN_RESOURCE`; for `MONGODB-AWS`, `AWS_SESSION_TOKEN`.
 - `certificate` (String) PEM-encoded content of the CA certificate used to verify the MongoDB server over TLS (for example `file("ca.pem")`). Can also be sourced from the `MONGODB_CERT` environment variable.
+- `client_certificate` (String) PEM-encoded client certificate the provider presents over TLS, for example `file("client.pem")`. Use it with `client_key`, and with `auth_mechanism = "MONGODB-X509"` and `auth_database = "$external"` for X.509 authentication. Setting it enables TLS. Can also be sourced from the `MONGODB_CLIENT_CERT` environment variable.
+- `client_key` (String, Sensitive) PEM-encoded, unencrypted private key for `client_certificate`. Can also be sourced from the `MONGODB_CLIENT_KEY` environment variable.
 - `connection_string` (String, Sensitive) MongoDB connection string (`mongodb://...`). When set it is used instead of `host` and `port`; the `retrywrites`, `tls`, `insecure_skip_verify`, `replica_set` and `direct` options are still appended to it.
 - `direct` (Boolean) Set to `true` to force a direct connection to `host` instead of discovering the topology. Defaults to `false`.
 - `host` (String) Host of your MongoDB server. Can also be sourced from the `MONGO_HOST` environment variable. Defaults to `127.0.0.1`.
@@ -105,5 +124,6 @@ provider "mongodb" {
 - `proxy` (String) SOCKS5 proxy URL to connect through, e.g. `socks5://myproxy:8080` (`socks5h://` is also accepted). Can also be sourced from the `ALL_PROXY` or `all_proxy` environment variable.
 - `replica_set` (String) Name of the replica set to connect to. Ignored when `direct` is `true`.
 - `retrywrites` (Boolean) Retryable writes let the driver automatically retry certain write operations once if they hit network errors or cannot find a healthy primary in the replica set or sharded cluster. Defaults to `true`.
+- `server_api_version` (String) Declares the [Stable API](https://www.mongodb.com/docs/manual/reference/stable-api/) version the provider uses, currently only `1`. The API is declared non-strict, so user and role management commands keep working.
 - `tls` (Boolean) Set to `true` to connect to the deployment using TLS/SSL. Defaults to `false`.
 - `username` (String) Username with which to authenticate to the MongoDB database. Can also be sourced from the `MONGO_USR` environment variable.

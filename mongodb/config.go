@@ -31,6 +31,10 @@ type ClientConfig struct {
 	ReplicaSet              string
 	RetryWrites             bool
 	Certificate             string
+	ClientCertificate       string
+	ClientKey               string
+	ServerAPIVersion        string
+	AppName                 string
 	Direct                  bool
 	Proxy                   string
 	AuthMechanism           string
@@ -142,8 +146,15 @@ func (c *ClientConfig) clientOptions() (*options.ClientOptions, error) {
 		opts.SetAuth(cred)
 	}
 
-	if c.Certificate != "" || verify {
-		tlsConfig, err := getTLSConfig([]byte(c.Certificate), verify)
+	if c.AppName != "" {
+		opts.SetAppName(c.AppName)
+	}
+	if c.ServerAPIVersion != "" {
+		opts.SetServerAPIOptions(options.ServerAPI(options.ServerAPIVersion(c.ServerAPIVersion)))
+	}
+
+	if c.Certificate != "" || verify || c.ClientCertificate != "" || c.ClientKey != "" {
+		tlsConfig, err := getTLSConfig(opts.TLSConfig, c)
 		if err != nil {
 			return nil, err
 		}
@@ -203,22 +214,37 @@ func buildCredential(c *ClientConfig) (options.Credential, bool) {
 	return cred, true
 }
 
-func getTLSConfig(ca []byte, verify bool) (*tls.Config, error) {
-	/* As of version 1.2.1, the MongoDB Go Driver will only use the first CA server certificate found in sslcertificateauthorityfile.
-	   The code below addresses this limitation by manually appending all server certificates found in sslcertificateauthorityfile
-	   to a custom TLS configuration used during client creation. */
-
+// getTLSConfig adds the provider's TLS settings to the TLS configuration built
+// from the connection string (nil when it enables no TLS), so that options set
+// there, such as tlsCertificateKeyFile, are kept.
+func getTLSConfig(base *tls.Config, c *ClientConfig) (*tls.Config, error) {
 	tlsConfig := new(tls.Config)
+	if base != nil {
+		tlsConfig = base.Clone()
+	}
+	if c.InsecureSkipVerify {
+		tlsConfig.InsecureSkipVerify = true
+	}
 
-	tlsConfig.InsecureSkipVerify = verify
-	if len(ca) > 0 {
+	// Add every certificate in the PEM bundle; the driver's tlsCAFile option
+	// historically used only the first one.
+	if c.Certificate != "" {
 		tlsConfig.RootCAs = x509.NewCertPool()
-		ok := tlsConfig.RootCAs.AppendCertsFromPEM(ca)
-		if !ok {
-			return tlsConfig, errors.New("failed parsing pem file")
+		if !tlsConfig.RootCAs.AppendCertsFromPEM([]byte(c.Certificate)) {
+			return nil, errors.New("certificate: no PEM-encoded CA certificate found")
 		}
 	}
 
+	if c.ClientCertificate != "" || c.ClientKey != "" {
+		if c.ClientCertificate == "" || c.ClientKey == "" {
+			return nil, errors.New("client_certificate and client_key must be set together")
+		}
+		pair, err := tls.X509KeyPair([]byte(c.ClientCertificate), []byte(c.ClientKey))
+		if err != nil {
+			return nil, fmt.Errorf("loading client_certificate and client_key: %w", err)
+		}
+		tlsConfig.Certificates = []tls.Certificate{pair}
+	}
 	return tlsConfig, nil
 }
 
