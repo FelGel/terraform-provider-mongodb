@@ -106,11 +106,16 @@ func TestResourceStateShapeUnchanged(t *testing.T) {
 		// newAttrs are framework attributes added since the SDKv2 schema
 		// (additive, not a state-compat concern) and excluded from the check.
 		newAttrs map[string]bool
+		// newNested are attributes that gained optional nested fields since the
+		// SDKv2 schema: older state has no value for them, which reads as null.
+		newNested map[string]string
 	}{
-		{"mongodb_db_user", newDBUserResource(), map[string]bool{"password_wo": true, "password_wo_version": true, "authentication_restriction": true}},
-		{"mongodb_db_role", newDBRoleResource(), map[string]bool{"authentication_restriction": true}},
-		{"mongodb_db_collection", newDBCollectionResource(), nil},
-		{"mongodb_db_index", newDBIndexResource(), nil},
+		{"mongodb_db_user", newDBUserResource(), map[string]bool{"password_wo": true, "password_wo_version": true, "authentication_restriction": true}, nil},
+		{"mongodb_db_role", newDBRoleResource(), map[string]bool{"authentication_restriction": true}, map[string]string{
+			"privilege": "set(object{actions:list(string),cluster:bool,collection:string,db:string})",
+		}},
+		{"mongodb_db_collection", newDBCollectionResource(), nil, nil},
+		{"mongodb_db_index", newDBIndexResource(), nil, nil},
 	}
 
 	for _, tc := range cases {
@@ -129,6 +134,9 @@ func TestResourceStateShapeUnchanged(t *testing.T) {
 			}
 
 			for name, kind := range sdkKinds {
+				if nested, ok := tc.newNested[name]; ok {
+					kind = nested
+				}
 				if fwKinds[name] != kind {
 					t.Errorf("attribute %q: SDKv2 shape %q, framework shape %q — state upgrade would diff", name, kind, fwKinds[name])
 				}

@@ -28,6 +28,17 @@ resource "mongodb_db_role" "example_role" {
     actions    = ["listCollections", "createCollection", "createIndex", "dropIndex", "insert", "remove", "renameCollectionSameDB", "update"]
   }
 }
+
+# Cluster-wide actions use the cluster resource; such roles live in "admin".
+resource "mongodb_db_role" "monitoring" {
+  database = "admin"
+  name     = "monitoring"
+
+  privilege {
+    cluster = true
+    actions = ["serverStatus", "listDatabases"]
+  }
+}
 ```
 
 ### Role inheriting another role
@@ -69,7 +80,7 @@ resource "mongodb_db_role" "role_2" {
 - `authentication_restriction` (Block Set) Restricts the client and server addresses that users granted this role may connect from and to. Maps to MongoDB's role [`authenticationRestrictions`](https://www.mongodb.com/docs/manual/reference/method/db.createRole/#authentication-restrictions) (MongoDB 3.6+). May be repeated; a connection is allowed if it satisfies any one block. The configured value is kept in state as written; the provider does not read restrictions back from the server. (see [below for nested schema](#nestedblock--authentication_restriction))
 - `database` (String) Database of the role. Defaults to `admin`. A role created in a specific database can only be inherited by other roles in the same database.
 - `inherited_role` (Block Set) A role whose privileges this role inherits. (see [below for nested schema](#nestedblock--inherited_role))
-- `privilege` (Block Set) A privilege granted by the role: a set of actions on a database or collection. (see [below for nested schema](#nestedblock--privilege))
+- `privilege` (Block Set) A privilege granted by the role: a set of actions on a database or collection, or on the cluster. (see [below for nested schema](#nestedblock--privilege))
 
 ### Read-Only
 
@@ -102,6 +113,7 @@ Optional:
 Optional:
 
 - `actions` (List of String) Privilege actions to grant. See [privilege actions](https://www.mongodb.com/docs/manual/reference/privilege-actions/) for the complete list.
+- `cluster` (Boolean) Set to `true` to grant cluster-wide actions such as `serverStatus`, `listDatabases` or `killop` (the `{ cluster: true }` resource). Omit `db` and `collection` with it, and omit `cluster` for database and collection privileges.
 - `collection` (String) Collection on which the actions are granted. If empty, the actions are granted on all collections in `db`.
 - `db` (String) Database on which the actions are granted.
 

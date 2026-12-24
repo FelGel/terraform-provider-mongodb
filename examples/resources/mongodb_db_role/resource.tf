@@ -12,3 +12,14 @@ resource "mongodb_db_role" "example_role" {
     actions    = ["listCollections", "createCollection", "createIndex", "dropIndex", "insert", "remove", "renameCollectionSameDB", "update"]
   }
 }
+
+# Cluster-wide actions use the cluster resource; such roles live in "admin".
+resource "mongodb_db_role" "monitoring" {
+  database = "admin"
+  name     = "monitoring"
+
+  privilege {
+    cluster = true
+    actions = ["serverStatus", "listDatabases"]
+  }
+}
