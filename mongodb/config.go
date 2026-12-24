@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-log/tflog"
@@ -89,38 +91,43 @@ type SingleResultGetRole struct {
 	} `json:"roles"`
 }
 
-func addArgs(arguments string, newArg string) string {
-	if arguments != "" {
-		return arguments + "&" + newArg
-	} else {
-		return "/?" + newArg
+// appendURIOptions appends URI options (already "&"-joined) to a MongoDB
+// connection string, keeping any options and database it already has.
+func appendURIOptions(uri, query string) string {
+	if i := strings.IndexByte(uri, '?'); i >= 0 {
+		if i == len(uri)-1 {
+			return uri + query
+		}
+		return uri + "&" + query
 	}
-
+	_, hosts, _ := strings.Cut(uri, "://")
+	if strings.Contains(hosts, "/") {
+		return uri + "?" + query
+	}
+	return uri + "/?" + query
 }
 
 // clientOptions builds the driver options for the configured connection.
 func (c *ClientConfig) clientOptions() (*options.ClientOptions, error) {
 
 	var verify = false
-	var arguments = ""
-
-	arguments = addArgs(arguments, "retrywrites="+strconv.FormatBool(c.RetryWrites))
+	arguments := []string{"retrywrites=" + strconv.FormatBool(c.RetryWrites)}
 
 	if c.Tls {
-		arguments = addArgs(arguments, "tls=true")
+		arguments = append(arguments, "tls=true")
 	}
 
 	if c.InsecureSkipVerify {
 		verify = true
-		arguments = addArgs(arguments, "tlsAllowInvalidCertificates=true")
+		arguments = append(arguments, "tlsAllowInvalidCertificates=true")
 	}
 
 	if c.ReplicaSet != "" && !c.Direct {
-		arguments = addArgs(arguments, "replicaSet="+c.ReplicaSet)
+		arguments = append(arguments, "replicaSet="+url.QueryEscape(c.ReplicaSet))
 	}
 
 	if c.Direct {
-		arguments = addArgs(arguments, "connect="+"direct")
+		arguments = append(arguments, "connect=direct")
 	}
 
 	// Use connection string if given otherwise fallback to Host & Port
@@ -128,7 +135,7 @@ func (c *ClientConfig) clientOptions() (*options.ClientOptions, error) {
 	if len(uri) == 0 {
 		uri = "mongodb://" + c.Host + ":" + c.Port
 	}
-	uri += arguments
+	uri = appendURIOptions(uri, strings.Join(arguments, "&"))
 
 	dialer, dialerErr := proxyDialer(c)
 
@@ -332,7 +339,18 @@ func createRole(client *mongo.Client, role string, roles []Role, privilege []Pri
 	return nil
 }
 
+// MongoClientInit returns the provider's MongoDB client, connecting on first use.
+// The client is shared by all resources of the provider instance: each
+// mongo.Client keeps its own connection pool and monitoring goroutines, so a
+// client per operation would leave one pool open per resource. A failed
+// connection is not cached; the next call tries again.
 func MongoClientInit(ctx context.Context, conf *MongoDatabaseConfiguration) (*mongo.Client, error) {
+	conf.mu.Lock()
+	defer conf.mu.Unlock()
+	if conf.client != nil {
+		return conf.client, nil
+	}
+
 	c := conf.Config
 	opts, err := c.clientOptions()
 	if err != nil {
@@ -354,6 +372,7 @@ func MongoClientInit(ctx context.Context, conf *MongoDatabaseConfiguration) (*mo
 		return nil, fmt.Errorf("connecting to MongoDB at %v: %w", opts.Hosts, err)
 	}
 	tflog.Debug(ctx, "Connected to MongoDB", fields)
+	conf.client = client
 	return client, nil
 }
 
@@ -390,4 +409,7 @@ func asContextDialer(d proxy.Dialer) (options.ContextDialer, error) {
 type MongoDatabaseConfiguration struct {
 	Config          *ClientConfig
 	MaxConnLifetime time.Duration
+
+	mu     sync.Mutex
+	client *mongo.Client
 }
