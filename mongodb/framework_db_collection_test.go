@@ -112,7 +112,7 @@ func testAccCheckMongoDBCollectionExists(resourceName string) resource.TestCheck
 		}
 
 		config := testAccMongoConfig()
-		client, err := MongoClientInit(config)
+		client, err := MongoClientInit(context.Background(), config)
 		if err != nil {
 			return fmt.Errorf("error connecting to database: %s", err)
 		}
@@ -139,7 +139,7 @@ func testAccCheckMongoDBCollectionExists(resourceName string) resource.TestCheck
 
 func testAccCheckMongoDBCollectionDestroy(s *terraform.State) error {
 	config := testAccMongoConfig()
-	client, err := MongoClientInit(config)
+	client, err := MongoClientInit(context.Background(), config)
 	if err != nil {
 		return fmt.Errorf("error connecting to database: %s", err)
 	}

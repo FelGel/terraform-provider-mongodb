@@ -1,7 +1,9 @@
 package mongodb
 
 import (
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -109,5 +111,50 @@ func TestBuildCredential(t *testing.T) {
 				t.Errorf("AuthMechanismProperties = %v, want %v", cred.AuthMechanismProperties, tc.wantProps)
 			}
 		})
+	}
+}
+
+// TestProxyDialerErrorsRedactCredentials checks that an invalid proxy URL is
+// reported without the credentials it contains.
+func TestProxyDialerErrorsRedactCredentials(t *testing.T) {
+	for _, proxyURL := range []string{
+		"socks5://user:pr0xy-secret@proxy:%zz",
+		"http://user:pr0xy-secret@proxy:1080",
+	} {
+		_, err := proxyDialer(&ClientConfig{Proxy: proxyURL})
+		if err == nil {
+			t.Fatalf("proxyDialer(%q): expected an error", proxyURL)
+		}
+		if strings.Contains(err.Error(), "pr0xy-secret") {
+			t.Errorf("proxyDialer(%q) error leaks the password: %v", proxyURL, err)
+		}
+	}
+}
+
+// TestConnectionLogFieldsOmitCredentials checks that the connection debug log
+// fields carry no password, connection string or auth mechanism property.
+func TestConnectionLogFieldsOmitCredentials(t *testing.T) {
+	c := &ClientConfig{
+		ConnectionString:        "mongodb://uri-user:uri-secret@db.example.com:27017",
+		Username:                "root",
+		Password:                "pw-secret",
+		DB:                      "admin",
+		RetryWrites:             true,
+		Proxy:                   "socks5://proxy-user:proxy-secret@proxy:1080",
+		AuthMechanism:           "MONGODB-AWS",
+		AuthMechanismProperties: map[string]string{"AWS_SESSION_TOKEN": "token-secret"},
+	}
+	opts, err := c.clientOptions()
+	if err != nil {
+		t.Fatalf("clientOptions: %v", err)
+	}
+	got := fmt.Sprint(connectionLogFields(c, opts))
+	for _, secret := range []string{"uri-secret", "pw-secret", "proxy-secret", "token-secret"} {
+		if strings.Contains(got, secret) {
+			t.Errorf("log fields leak %q: %s", secret, got)
+		}
+	}
+	if !strings.Contains(got, "db.example.com:27017") {
+		t.Errorf("log fields should name the host: %s", got)
 	}
 }

@@ -91,6 +91,7 @@ func (p *frameworkProvider) Schema(_ context.Context, _ provider.SchemaRequest, 
 			},
 			"auth_mechanism_properties": schema.MapAttribute{
 				Optional:            true,
+				Sensitive:           true,
 				ElementType:         types.StringType,
 				MarkdownDescription: "Additional properties for the selected `auth_mechanism`. For `MONGODB-OIDC` these are the OIDC properties such as `ENVIRONMENT` (e.g. `gcp`, `azure`) and `TOKEN_RESOURCE`; for `MONGODB-AWS`, `AWS_SESSION_TOKEN`.",
 			},

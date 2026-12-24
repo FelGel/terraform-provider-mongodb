@@ -165,7 +165,7 @@ func testAccCheckMongoDBRoleExists(resourceName string) resource.TestCheckFunc {
 		}
 
 		config := testAccMongoConfig()
-		client, err := MongoClientInit(config)
+		client, err := MongoClientInit(context.Background(), config)
 		if err != nil {
 			return fmt.Errorf("error connecting to database: %s", err)
 		}
@@ -190,7 +190,7 @@ func testAccCheckMongoDBRoleExists(resourceName string) resource.TestCheckFunc {
 
 func testAccCheckMongoDBRoleDestroy(s *terraform.State) error {
 	config := testAccMongoConfig()
-	client, err := MongoClientInit(config)
+	client, err := MongoClientInit(context.Background(), config)
 	if err != nil {
 		return fmt.Errorf("error connecting to database: %s", err)
 	}
