@@ -267,7 +267,7 @@ func (r *dbUserResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
-	client, err := MongoClientInit(r.config)
+	client, err := MongoClientInit(ctx, r.config)
 	if err != nil {
 		resp.Diagnostics.AddError("Error connecting to database", err.Error())
 		return
@@ -286,7 +286,7 @@ func (r *dbUserResource) Create(ctx context.Context, req resource.CreateRequest,
 
 	if authMechanism == "MONGODB-AWS" {
 		if err := createIAMUser(client, userName, roleList, authRestrictions); err != nil {
-			resp.Diagnostics.AddError("Could not create the user", err.Error())
+			resp.Diagnostics.AddError("Could not create the user", fmt.Sprintf("creating user %q in database %q: %s", userName, database, err))
 			return
 		}
 	} else {
@@ -297,7 +297,7 @@ func (r *dbUserResource) Create(ctx context.Context, req resource.CreateRequest,
 		}
 		user := DbUser{Name: userName, Password: pw}
 		if err := createUser(client, user, roleList, database, authRestrictions); err != nil {
-			resp.Diagnostics.AddError("Could not create the user", err.Error())
+			resp.Diagnostics.AddError("Could not create the user", fmt.Sprintf("creating user %q in database %q: %s", userName, database, err))
 			return
 		}
 	}
@@ -322,7 +322,7 @@ func (r *dbUserResource) Read(ctx context.Context, req resource.ReadRequest, res
 		return
 	}
 
-	client, err := MongoClientInit(r.config)
+	client, err := MongoClientInit(ctx, r.config)
 	if err != nil {
 		resp.Diagnostics.AddError("Error connecting to database", err.Error())
 		return
@@ -346,7 +346,7 @@ func (r *dbUserResource) Update(ctx context.Context, req resource.UpdateRequest,
 		return
 	}
 
-	client, err := MongoClientInit(r.config)
+	client, err := MongoClientInit(ctx, r.config)
 	if err != nil {
 		resp.Diagnostics.AddError("Error connecting to database", err.Error())
 		return
@@ -384,7 +384,7 @@ func (r *dbUserResource) Update(ctx context.Context, req resource.UpdateRequest,
 	}
 	cmd = appendAuthRestrictionsOnUpdate(cmd, authRestrictions, priorRestrictions)
 	if result := adminDB.RunCommand(ctx, cmd); result.Err() != nil {
-		resp.Diagnostics.AddError("Could not update the user", result.Err().Error())
+		resp.Diagnostics.AddError("Could not update the user", fmt.Sprintf("updating user %q in database %q: %s", userName, database, result.Err()))
 		return
 	}
 
@@ -408,7 +408,7 @@ func (r *dbUserResource) Delete(ctx context.Context, req resource.DeleteRequest,
 		return
 	}
 
-	client, err := MongoClientInit(r.config)
+	client, err := MongoClientInit(ctx, r.config)
 	if err != nil {
 		resp.Diagnostics.AddError("Error connecting to database", err.Error())
 		return
@@ -420,7 +420,7 @@ func (r *dbUserResource) Delete(ctx context.Context, req resource.DeleteRequest,
 		return
 	}
 	if result := client.Database(database).RunCommand(ctx, bson.D{{Key: "dropUser", Value: userName}}); result.Err() != nil {
-		resp.Diagnostics.AddError("Could not delete the user", result.Err().Error())
+		resp.Diagnostics.AddError("Could not delete the user", fmt.Sprintf("dropping user %q from database %q: %s", userName, database, result.Err()))
 		return
 	}
 }
@@ -439,10 +439,10 @@ func (r *dbUserResource) readUserInto(client *mongo.Client, id string, m *dbUser
 	}
 	result, err := getUser(client, userName, database)
 	if err != nil {
-		return err
+		return fmt.Errorf("reading user %q in database %q: %w", userName, database, err)
 	}
 	if len(result.Users) == 0 {
-		return fmt.Errorf("user does not exist")
+		return fmt.Errorf("user %q does not exist in database %q", userName, database)
 	}
 
 	roleValues := make([]attr.Value, 0, len(result.Users[0].Roles))

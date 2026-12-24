@@ -10,6 +10,7 @@ import (
 	listschema "github.com/hashicorp/terraform-plugin-framework/list/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
@@ -47,7 +48,7 @@ func (r *dbCollectionListResource) Configure(_ context.Context, req resource.Con
 }
 
 func (r *dbCollectionListResource) List(ctx context.Context, req list.ListRequest, stream *list.ListResultsStream) {
-	client, err := MongoClientInit(r.config)
+	client, err := MongoClientInit(ctx, r.config)
 	if err != nil {
 		var diags diag.Diagnostics
 		diags.AddError("Error connecting to database", err.Error())
@@ -67,7 +68,8 @@ func (r *dbCollectionListResource) List(ctx context.Context, req list.ListReques
 		for _, dbName := range dbNames {
 			collNames, err := client.Database(dbName).ListCollectionNames(ctx, bson.D{})
 			if err != nil {
-				continue // skip databases we can't list collections for
+				tflog.Warn(ctx, "Skipping database: cannot list its collections", map[string]any{"database": dbName, "error": err.Error()})
+				continue
 			}
 			for _, coll := range collNames {
 				id := base64.StdEncoding.EncodeToString([]byte(dbName + "." + coll))

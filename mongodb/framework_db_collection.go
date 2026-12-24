@@ -107,7 +107,7 @@ func (r *dbCollectionResource) Create(ctx context.Context, req resource.CreateRe
 		return
 	}
 
-	client, err := MongoClientInit(r.config)
+	client, err := MongoClientInit(ctx, r.config)
 	if err != nil {
 		resp.Diagnostics.AddError("Error connecting to db", err.Error())
 		return
@@ -118,13 +118,13 @@ func (r *dbCollectionResource) Create(ctx context.Context, req resource.CreateRe
 	dbClient := client.Database(db)
 
 	if err := dbClient.CreateCollection(context.Background(), collectionName); err != nil {
-		resp.Diagnostics.AddError("Could not create the collection", err.Error())
+		resp.Diagnostics.AddError("Could not create the collection", fmt.Sprintf("creating collection %q in database %q: %s", collectionName, db, err))
 		return
 	}
 
 	if plan.ChangeStreamPreAndPostImages.ValueBool() {
 		if err := setChangeStreamPreAndPostImages(dbClient, collectionName, true); err != nil {
-			resp.Diagnostics.AddError("Could not set change stream pre and post images", err.Error())
+			resp.Diagnostics.AddError("Could not set change stream pre and post images", fmt.Sprintf("collection %q in database %q: %s", collectionName, db, err))
 			return
 		}
 	}
@@ -146,7 +146,7 @@ func (r *dbCollectionResource) Read(ctx context.Context, req resource.ReadReques
 		return
 	}
 
-	client, err := MongoClientInit(r.config)
+	client, err := MongoClientInit(ctx, r.config)
 	if err != nil {
 		resp.Diagnostics.AddError("Error connecting to db", err.Error())
 		return
@@ -174,7 +174,7 @@ func (r *dbCollectionResource) Update(ctx context.Context, req resource.UpdateRe
 		return
 	}
 
-	client, err := MongoClientInit(r.config)
+	client, err := MongoClientInit(ctx, r.config)
 	if err != nil {
 		resp.Diagnostics.AddError("Error connecting to db", err.Error())
 		return
@@ -188,7 +188,7 @@ func (r *dbCollectionResource) Update(ctx context.Context, req resource.UpdateRe
 	dbClient := client.Database(db)
 
 	if err := setChangeStreamPreAndPostImages(dbClient, collectionName, plan.ChangeStreamPreAndPostImages.ValueBool()); err != nil {
-		resp.Diagnostics.AddError("Could not set change stream pre and post images", err.Error())
+		resp.Diagnostics.AddError("Could not set change stream pre and post images", fmt.Sprintf("collection %q in database %q: %s", collectionName, db, err))
 		return
 	}
 
@@ -213,7 +213,7 @@ func (r *dbCollectionResource) Delete(ctx context.Context, req resource.DeleteRe
 		return
 	}
 
-	client, err := MongoClientInit(r.config)
+	client, err := MongoClientInit(ctx, r.config)
 	if err != nil {
 		resp.Diagnostics.AddError("Error connecting to db", err.Error())
 		return
@@ -225,7 +225,7 @@ func (r *dbCollectionResource) Delete(ctx context.Context, req resource.DeleteRe
 		return
 	}
 	if err := client.Database(db).Collection(collectionName).Drop(context.Background()); err != nil {
-		resp.Diagnostics.AddError("Could not delete the collection", err.Error())
+		resp.Diagnostics.AddError("Could not delete the collection", fmt.Sprintf("dropping collection %q from database %q: %s", collectionName, db, err))
 		return
 	}
 }
@@ -246,15 +246,16 @@ func (r *dbCollectionResource) readCollectionInto(client *mongo.Client, id strin
 	dbClient := client.Database(db)
 	cursor, err := dbClient.ListCollections(context.Background(), bson.M{"name": collectionName})
 	if err != nil {
-		return fmt.Errorf("failed to list collections : %s", err)
+		return fmt.Errorf("listing collections in database %q: %w", db, err)
 	}
+	defer func() { _ = cursor.Close(context.Background()) }()
 	if !cursor.Next(context.Background()) {
-		return fmt.Errorf("collection does not exist")
+		return fmt.Errorf("collection %q does not exist in database %q", collectionName, db)
 	}
 
 	var collectionSpec *mongo.CollectionSpecification
 	if err := cursor.Decode(&collectionSpec); err != nil {
-		return fmt.Errorf("failed to decode collection specification : %s", err)
+		return fmt.Errorf("decoding specification of collection %q in database %q: %w", collectionName, db, err)
 	}
 
 	changeStreamEnabled := false

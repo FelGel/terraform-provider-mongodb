@@ -416,7 +416,7 @@ func testAccCheckMongoDBIndexHasPartialFilter(resourceName string) resource.Test
 		}
 
 		config := testAccMongoConfig()
-		client, err := MongoClientInit(config)
+		client, err := MongoClientInit(context.Background(), config)
 		if err != nil {
 			return fmt.Errorf("error connecting to database: %s", err)
 		}
@@ -459,7 +459,7 @@ func testAccCheckMongoDBIndexIsHidden(resourceName string, expectedHidden bool) 
 		}
 
 		config := testAccMongoConfig()
-		client, err := MongoClientInit(config)
+		client, err := MongoClientInit(context.Background(), config)
 		if err != nil {
 			return fmt.Errorf("error connecting to database: %s", err)
 		}
@@ -518,7 +518,7 @@ func testAccCheckMongoDBIndexExists(resourceName string) resource.TestCheckFunc 
 		}
 
 		config := testAccMongoConfig()
-		client, err := MongoClientInit(config)
+		client, err := MongoClientInit(context.Background(), config)
 		if err != nil {
 			return fmt.Errorf("error connecting to database: %s", err)
 		}
@@ -557,7 +557,7 @@ func testAccCheckMongoDBIndexExists(resourceName string) resource.TestCheckFunc 
 
 func testAccCheckMongoDBIndexDestroy(s *terraform.State) error {
 	config := testAccMongoConfig()
-	client, err := MongoClientInit(config)
+	client, err := MongoClientInit(context.Background(), config)
 	if err != nil {
 		return fmt.Errorf("error connecting to database: %s", err)
 	}

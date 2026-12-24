@@ -10,6 +10,7 @@ import (
 	listschema "github.com/hashicorp/terraform-plugin-framework/list/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
@@ -47,7 +48,7 @@ func (r *dbIndexListResource) Configure(_ context.Context, req resource.Configur
 }
 
 func (r *dbIndexListResource) List(ctx context.Context, req list.ListRequest, stream *list.ListResultsStream) {
-	client, err := MongoClientInit(r.config)
+	client, err := MongoClientInit(ctx, r.config)
 	if err != nil {
 		var diags diag.Diagnostics
 		diags.AddError("Error connecting to database", err.Error())
@@ -67,17 +68,20 @@ func (r *dbIndexListResource) List(ctx context.Context, req list.ListRequest, st
 		for _, dbName := range dbNames {
 			collNames, err := client.Database(dbName).ListCollectionNames(ctx, bson.D{})
 			if err != nil {
+				tflog.Warn(ctx, "Skipping database: cannot list its collections", map[string]any{"database": dbName, "error": err.Error()})
 				continue
 			}
 			for _, coll := range collNames {
 				cursor, err := client.Database(dbName).Collection(coll).Indexes().List(ctx)
 				if err != nil {
+					tflog.Warn(ctx, "Skipping collection: cannot list its indexes", map[string]any{"database": dbName, "collection": coll, "error": err.Error()})
 					continue
 				}
 				var idxs []struct {
 					Name string `bson:"name"`
 				}
 				if err := cursor.All(ctx, &idxs); err != nil {
+					tflog.Warn(ctx, "Skipping collection: cannot decode its indexes", map[string]any{"database": dbName, "collection": coll, "error": err.Error()})
 					continue
 				}
 				for _, idx := range idxs {

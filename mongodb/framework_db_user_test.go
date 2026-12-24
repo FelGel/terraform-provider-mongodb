@@ -171,7 +171,7 @@ func testAccCheckMongoDBUserExists(resourceName string) resource.TestCheckFunc {
 		}
 
 		config := testAccMongoConfig()
-		client, err := MongoClientInit(config)
+		client, err := MongoClientInit(context.Background(), config)
 		if err != nil {
 			return fmt.Errorf("error connecting to database: %s", err)
 		}
@@ -196,7 +196,7 @@ func testAccCheckMongoDBUserExists(resourceName string) resource.TestCheckFunc {
 
 func testAccCheckMongoDBUserDestroy(s *terraform.State) error {
 	config := testAccMongoConfig()
-	client, err := MongoClientInit(config)
+	client, err := MongoClientInit(context.Background(), config)
 	if err != nil {
 		return fmt.Errorf("error connecting to database: %s", err)
 	}

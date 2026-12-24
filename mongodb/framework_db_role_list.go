@@ -10,6 +10,7 @@ import (
 	listschema "github.com/hashicorp/terraform-plugin-framework/list/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
@@ -47,7 +48,7 @@ func (r *dbRoleListResource) Configure(_ context.Context, req resource.Configure
 }
 
 func (r *dbRoleListResource) List(ctx context.Context, req list.ListRequest, stream *list.ListResultsStream) {
-	client, err := MongoClientInit(r.config)
+	client, err := MongoClientInit(ctx, r.config)
 	if err != nil {
 		var diags diag.Diagnostics
 		diags.AddError("Error connecting to database", err.Error())
@@ -70,7 +71,8 @@ func (r *dbRoleListResource) List(ctx context.Context, req list.ListRequest, str
 		for _, db := range dbs.Databases {
 			var roles SingleResultGetRole
 			if err := client.Database(db.Name).RunCommand(ctx, bson.D{{Key: "rolesInfo", Value: 1}}).Decode(&roles); err != nil {
-				continue // skip databases we can't read roles for
+				tflog.Warn(ctx, "Skipping database: cannot read its roles", map[string]any{"database": db.Name, "error": err.Error()})
+				continue
 			}
 			for _, role := range roles.Roles {
 				id := base64.StdEncoding.EncodeToString([]byte(role.Db + "." + role.Role))

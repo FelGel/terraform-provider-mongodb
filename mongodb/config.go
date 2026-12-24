@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -97,7 +98,8 @@ func addArgs(arguments string, newArg string) string {
 
 }
 
-func (c *ClientConfig) MongoClient() (*mongo.Client, error) {
+// clientOptions builds the driver options for the configured connection.
+func (c *ClientConfig) clientOptions() (*options.ClientOptions, error) {
 
 	var verify = false
 	var arguments = ""
@@ -146,10 +148,28 @@ func (c *ClientConfig) MongoClient() (*mongo.Client, error) {
 		}
 		opts.SetTLSConfig(tlsConfig)
 	}
+	return opts, nil
+}
 
-	// In MongoDB driver v2, mongo.Connect() no longer accepts a context parameter
-	client, err := mongo.Connect(opts)
-	return client, err
+// connectionLogFields describes the connection for debug logs without
+// credentials: no connection string, password or auth mechanism properties.
+func connectionLogFields(c *ClientConfig, opts *options.ClientOptions) map[string]any {
+	fields := map[string]any{
+		"hosts":                opts.Hosts,
+		"tls":                  opts.TLSConfig != nil,
+		"insecure_skip_verify": c.InsecureSkipVerify,
+		"direct":               c.Direct,
+		"replica_set":          c.ReplicaSet,
+		"auth_database":        c.DB,
+		"auth_mechanism":       c.AuthMechanism,
+		"username_set":         c.Username != "",
+	}
+	if c.Proxy != "" {
+		if u, err := url.Parse(c.Proxy); err == nil {
+			fields["proxy"] = u.Redacted()
+		}
+	}
+	return fields
 }
 
 // buildCredential assembles the driver auth credential from the client config.
@@ -312,40 +332,58 @@ func createRole(client *mongo.Client, role string, roles []Role, privilege []Pri
 	return nil
 }
 
-func MongoClientInit(conf *MongoDatabaseConfiguration) (*mongo.Client, error) {
-
-	client, err := conf.Config.MongoClient()
+func MongoClientInit(ctx context.Context, conf *MongoDatabaseConfiguration) (*mongo.Client, error) {
+	c := conf.Config
+	opts, err := c.clientOptions()
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), conf.MaxConnLifetime*time.Second)
+	fields := connectionLogFields(c, opts)
+	tflog.Debug(ctx, "Connecting to MongoDB", fields)
+
+	// In MongoDB driver v2, mongo.Connect() no longer accepts a context parameter
+	client, err := mongo.Connect(opts)
+	if err != nil {
+		return nil, fmt.Errorf("connecting to MongoDB at %v: %w", opts.Hosts, err)
+	}
+	pingCtx, cancel := context.WithTimeout(ctx, conf.MaxConnLifetime*time.Second)
 	defer cancel()
 	// client.Connect is deprecated, already connected by mongo.Connect above
-	err = client.Ping(ctx, nil)
-	if err != nil {
-		return nil, err
+	if err := client.Ping(pingCtx, nil); err != nil {
+		_ = client.Disconnect(context.WithoutCancel(ctx))
+		return nil, fmt.Errorf("connecting to MongoDB at %v: %w", opts.Hosts, err)
 	}
+	tflog.Debug(ctx, "Connected to MongoDB", fields)
 	return client, nil
 }
 
 func proxyDialer(c *ClientConfig) (options.ContextDialer, error) {
-	proxyFromEnv := proxy.FromEnvironment().(options.ContextDialer)
-	proxyFromProvider := c.Proxy
-
-	if len(proxyFromProvider) > 0 {
-		proxyURL, err := url.Parse(proxyFromProvider)
-		if err != nil {
-			return nil, err
-		}
-		proxyDialer, err := proxy.FromURL(proxyURL, proxy.Direct)
-		if err != nil {
-			return nil, err
-		}
-
-		return proxyDialer.(options.ContextDialer), nil
+	if c.Proxy == "" {
+		return asContextDialer(proxy.FromEnvironment())
 	}
 
-	return proxyFromEnv, nil
+	proxyURL, err := url.Parse(c.Proxy)
+	if err != nil {
+		// *url.Error repeats the whole URL, including any user:password.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
+		return nil, fmt.Errorf("invalid proxy URL: %w", err)
+	}
+	dialer, err := proxy.FromURL(proxyURL, proxy.Direct)
+	if err != nil {
+		return nil, fmt.Errorf("invalid proxy URL %s: %w", proxyURL.Redacted(), err)
+	}
+	return asContextDialer(dialer)
+}
+
+func asContextDialer(d proxy.Dialer) (options.ContextDialer, error) {
+	cd, ok := d.(options.ContextDialer)
+	if !ok {
+		return nil, fmt.Errorf("proxy dialer %T does not support DialContext", d)
+	}
+	return cd, nil
 }
 
 // MongoDatabaseConfiguration is the configured provider data handed to resources.

@@ -176,7 +176,7 @@ func (r *dbRoleResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
-	client, err := MongoClientInit(r.config)
+	client, err := MongoClientInit(ctx, r.config)
 	if err != nil {
 		resp.Diagnostics.AddError("Error connecting to database", err.Error())
 		return
@@ -195,7 +195,7 @@ func (r *dbRoleResource) Create(ctx context.Context, req resource.CreateRequest,
 	}
 
 	if err := createRole(client, roleName, roleList, privileges, database, authRestrictions); err != nil {
-		resp.Diagnostics.AddError("Could not create the role", err.Error())
+		resp.Diagnostics.AddError("Could not create the role", fmt.Sprintf("creating role %q in database %q: %s", roleName, database, err))
 		return
 	}
 
@@ -217,7 +217,7 @@ func (r *dbRoleResource) Read(ctx context.Context, req resource.ReadRequest, res
 		return
 	}
 
-	client, err := MongoClientInit(r.config)
+	client, err := MongoClientInit(ctx, r.config)
 	if err != nil {
 		resp.Diagnostics.AddError("Error connecting to database", err.Error())
 		return
@@ -239,7 +239,7 @@ func (r *dbRoleResource) Update(ctx context.Context, req resource.UpdateRequest,
 		return
 	}
 
-	client, err := MongoClientInit(r.config)
+	client, err := MongoClientInit(ctx, r.config)
 	if err != nil {
 		resp.Diagnostics.AddError("Error connecting to database", err.Error())
 		return
@@ -252,7 +252,7 @@ func (r *dbRoleResource) Update(ctx context.Context, req resource.UpdateRequest,
 		return
 	}
 	if result := client.Database(oldDatabase).RunCommand(ctx, bson.D{{Key: "dropRole", Value: oldRole}}); result.Err() != nil {
-		resp.Diagnostics.AddError("Could not update the role", result.Err().Error())
+		resp.Diagnostics.AddError("Could not update the role", fmt.Sprintf("dropping role %q from database %q before recreating it: %s", oldRole, oldDatabase, result.Err()))
 		return
 	}
 
@@ -269,7 +269,7 @@ func (r *dbRoleResource) Update(ctx context.Context, req resource.UpdateRequest,
 	}
 
 	if err := createRole(client, roleName, roleList, privileges, database, authRestrictions); err != nil {
-		resp.Diagnostics.AddError("Could not update the role", err.Error())
+		resp.Diagnostics.AddError("Could not update the role", fmt.Sprintf("recreating role %q in database %q: %s", roleName, database, err))
 		return
 	}
 
@@ -291,7 +291,7 @@ func (r *dbRoleResource) Delete(ctx context.Context, req resource.DeleteRequest,
 		return
 	}
 
-	client, err := MongoClientInit(r.config)
+	client, err := MongoClientInit(ctx, r.config)
 	if err != nil {
 		resp.Diagnostics.AddError("Error connecting to database", err.Error())
 		return
@@ -303,7 +303,7 @@ func (r *dbRoleResource) Delete(ctx context.Context, req resource.DeleteRequest,
 		return
 	}
 	if result := client.Database(database).RunCommand(ctx, bson.D{{Key: "dropRole", Value: roleName}}); result.Err() != nil {
-		resp.Diagnostics.AddError("Could not delete the role", result.Err().Error())
+		resp.Diagnostics.AddError("Could not delete the role", fmt.Sprintf("dropping role %q from database %q: %s", roleName, database, result.Err()))
 		return
 	}
 }
@@ -319,10 +319,10 @@ func (r *dbRoleResource) readRoleInto(client *mongo.Client, id string, m *dbRole
 	}
 	result, err := getRole(client, roleName, database)
 	if err != nil {
-		return err
+		return fmt.Errorf("reading role %q in database %q: %w", roleName, database, err)
 	}
 	if len(result.Roles) == 0 {
-		return fmt.Errorf("role does not exist")
+		return fmt.Errorf("role %q does not exist in database %q", roleName, database)
 	}
 
 	inheritedValues := make([]attr.Value, 0, len(result.Roles[0].InheritedRoles))

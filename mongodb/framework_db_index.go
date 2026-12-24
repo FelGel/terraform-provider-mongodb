@@ -165,7 +165,7 @@ func (r *dbIndexResource) Create(ctx context.Context, req resource.CreateRequest
 		return
 	}
 
-	client, err := MongoClientInit(r.config)
+	client, err := MongoClientInit(ctx, r.config)
 	if err != nil {
 		resp.Diagnostics.AddError("Error connecting to db", err.Error())
 		return
@@ -175,7 +175,7 @@ func (r *dbIndexResource) Create(ctx context.Context, req resource.CreateRequest
 	collectionName := plan.Collection.ValueString()
 	indexName, err := r.createIndex(ctx, client, &plan)
 	if err != nil {
-		resp.Diagnostics.AddError("Could not create the index", err.Error())
+		resp.Diagnostics.AddError("Could not create the index", fmt.Sprintf("creating index on collection %q in database %q: %s", collectionName, db, err))
 		return
 	}
 
@@ -195,7 +195,7 @@ func (r *dbIndexResource) Read(ctx context.Context, req resource.ReadRequest, re
 		return
 	}
 
-	client, err := MongoClientInit(r.config)
+	client, err := MongoClientInit(ctx, r.config)
 	if err != nil {
 		resp.Diagnostics.AddError("Error connecting to database", err.Error())
 		return
@@ -217,7 +217,7 @@ func (r *dbIndexResource) Update(ctx context.Context, req resource.UpdateRequest
 		return
 	}
 
-	client, err := MongoClientInit(r.config)
+	client, err := MongoClientInit(ctx, r.config)
 	if err != nil {
 		resp.Diagnostics.AddError("Error connecting to database", err.Error())
 		return
@@ -238,7 +238,7 @@ func (r *dbIndexResource) Update(ctx context.Context, req resource.UpdateRequest
 			}},
 		})
 		if result.Err() != nil {
-			resp.Diagnostics.AddError("Failed to update index hidden state", result.Err().Error())
+			resp.Diagnostics.AddError("Failed to update index hidden state", fmt.Sprintf("index %q on collection %q in database %q: %s", indexName, collectionName, db, result.Err()))
 			return
 		}
 	}
@@ -258,7 +258,7 @@ func (r *dbIndexResource) Delete(ctx context.Context, req resource.DeleteRequest
 		return
 	}
 
-	client, err := MongoClientInit(r.config)
+	client, err := MongoClientInit(ctx, r.config)
 	if err != nil {
 		resp.Diagnostics.AddError("Error connecting to database", err.Error())
 		return
@@ -270,7 +270,7 @@ func (r *dbIndexResource) Delete(ctx context.Context, req resource.DeleteRequest
 		return
 	}
 	if dropErr := client.Database(db).Collection(collectionName).Indexes().DropOne(context.TODO(), indexName); dropErr != nil {
-		resp.Diagnostics.AddError("Could not delete the index", dropErr.Error())
+		resp.Diagnostics.AddError("Could not delete the index", fmt.Sprintf("dropping index %q from collection %q in database %q: %s", indexName, collectionName, db, dropErr))
 	}
 }
 
@@ -331,7 +331,7 @@ func (r *dbIndexResource) createIndex(ctx context.Context, client *mongo.Client,
 	if partialFilter := plan.PartialFilterExpression.ValueString(); len(partialFilter) > 0 {
 		var filterDoc bson.D
 		if err := bson.UnmarshalExtJSON([]byte(partialFilter), false, &filterDoc); err != nil {
-			return "", fmt.Errorf("Invalid partial_filter_expression JSON: %s", err)
+			return "", fmt.Errorf("invalid partial_filter_expression JSON: %w", err)
 		}
 		indexOptions.SetPartialFilterExpression(filterDoc)
 	}
@@ -362,11 +362,11 @@ func (r *dbIndexResource) readIndexInto(client *mongo.Client, m *dbIndexResource
 	collectionClient := client.Database(db).Collection(collectionName)
 	cursor, err := collectionClient.Indexes().List(context.Background())
 	if err != nil {
-		return fmt.Errorf("Failed to list indexes: %s", err)
+		return fmt.Errorf("listing indexes of collection %q in database %q: %w", collectionName, db, err)
 	}
 	var results []bson.M
 	if err = cursor.All(context.Background(), &results); err != nil {
-		return fmt.Errorf("Failed to list indexes: %s", err)
+		return fmt.Errorf("listing indexes of collection %q in database %q: %w", collectionName, db, err)
 	}
 
 	found := false
@@ -412,7 +412,7 @@ func (r *dbIndexResource) readIndexInto(client *mongo.Client, m *dbIndexResource
 	}
 
 	if !found {
-		return fmt.Errorf("index does not exist")
+		return fmt.Errorf("index %q does not exist on collection %q in database %q", indexName, collectionName, db)
 	}
 
 	keysList, diags := types.ListValue(dbIndexKeyObjectType, keyValues)

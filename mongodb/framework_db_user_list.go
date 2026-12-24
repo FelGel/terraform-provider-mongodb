@@ -51,7 +51,7 @@ func (r *dbUserListResource) Configure(_ context.Context, req resource.Configure
 }
 
 func (r *dbUserListResource) List(ctx context.Context, req list.ListRequest, stream *list.ListResultsStream) {
-	client, err := MongoClientInit(r.config)
+	client, err := MongoClientInit(ctx, r.config)
 	if err != nil {
 		var diags diag.Diagnostics
 		diags.AddError("Error connecting to database", err.Error())
