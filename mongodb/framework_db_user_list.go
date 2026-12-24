@@ -2,10 +2,7 @@ package mongodb
 
 import (
 	"context"
-	"encoding/base64"
-	"fmt"
 
-	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/list"
 	listschema "github.com/hashicorp/terraform-plugin-framework/list/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -39,38 +36,28 @@ func (r *dbUserListResource) ListResourceConfigSchema(_ context.Context, _ list.
 }
 
 func (r *dbUserListResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if req.ProviderData == nil {
-		return
+	if config, ok := providerConfig(req.ProviderData, &resp.Diagnostics); ok {
+		r.config = config
 	}
-	config, ok := req.ProviderData.(*MongoDatabaseConfiguration)
-	if !ok {
-		resp.Diagnostics.AddError("Unexpected provider data", fmt.Sprintf("expected *MongoDatabaseConfiguration, got %T", req.ProviderData))
-		return
-	}
-	r.config = config
 }
 
 func (r *dbUserListResource) List(ctx context.Context, req list.ListRequest, stream *list.ListResultsStream) {
 	client, err := MongoClientInit(ctx, r.config)
 	if err != nil {
-		var diags diag.Diagnostics
-		diags.AddError("Error connecting to database", err.Error())
-		stream.Results = list.ListResultsStreamDiagnostics(diags)
+		stream.Results = listError("Error connecting to database", err)
 		return
 	}
 
 	cmd := bson.D{{Key: "usersInfo", Value: bson.D{{Key: "forAllDBs", Value: true}}}}
 	var decoded SingleResultGetUser
 	if err := client.Database("admin").RunCommand(ctx, cmd).Decode(&decoded); err != nil {
-		var diags diag.Diagnostics
-		diags.AddError("Failed to list users", err.Error())
-		stream.Results = list.ListResultsStreamDiagnostics(diags)
+		stream.Results = listError("Failed to list users", err)
 		return
 	}
 
 	stream.Results = func(push func(list.ListResult) bool) {
 		for _, u := range decoded.Users {
-			id := base64.StdEncoding.EncodeToString([]byte(u.Db + "." + u.User))
+			id := encodeID(u.Db, u.User)
 			result := req.NewListResult(ctx)
 			result.DisplayName = u.User
 			result.Diagnostics.Append(result.Identity.Set(ctx, dbUserIdentityModel{ID: types.StringValue(id)})...)

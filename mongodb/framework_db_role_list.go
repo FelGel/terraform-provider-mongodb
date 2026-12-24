@@ -2,10 +2,7 @@ package mongodb
 
 import (
 	"context"
-	"encoding/base64"
-	"fmt"
 
-	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/list"
 	listschema "github.com/hashicorp/terraform-plugin-framework/list/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -36,23 +33,15 @@ func (r *dbRoleListResource) ListResourceConfigSchema(_ context.Context, _ list.
 }
 
 func (r *dbRoleListResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if req.ProviderData == nil {
-		return
+	if config, ok := providerConfig(req.ProviderData, &resp.Diagnostics); ok {
+		r.config = config
 	}
-	config, ok := req.ProviderData.(*MongoDatabaseConfiguration)
-	if !ok {
-		resp.Diagnostics.AddError("Unexpected provider data", fmt.Sprintf("expected *MongoDatabaseConfiguration, got %T", req.ProviderData))
-		return
-	}
-	r.config = config
 }
 
 func (r *dbRoleListResource) List(ctx context.Context, req list.ListRequest, stream *list.ListResultsStream) {
 	client, err := MongoClientInit(ctx, r.config)
 	if err != nil {
-		var diags diag.Diagnostics
-		diags.AddError("Error connecting to database", err.Error())
-		stream.Results = list.ListResultsStreamDiagnostics(diags)
+		stream.Results = listError("Error connecting to database", err)
 		return
 	}
 
@@ -61,9 +50,7 @@ func (r *dbRoleListResource) List(ctx context.Context, req list.ListRequest, str
 		Databases []struct{ Name string }
 	}
 	if err := client.Database("admin").RunCommand(ctx, bson.D{{Key: "listDatabases", Value: 1}}).Decode(&dbs); err != nil {
-		var diags diag.Diagnostics
-		diags.AddError("Failed to list databases", err.Error())
-		stream.Results = list.ListResultsStreamDiagnostics(diags)
+		stream.Results = listError("Failed to list databases", err)
 		return
 	}
 
@@ -75,7 +62,7 @@ func (r *dbRoleListResource) List(ctx context.Context, req list.ListRequest, str
 				continue
 			}
 			for _, role := range roles.Roles {
-				id := base64.StdEncoding.EncodeToString([]byte(role.Db + "." + role.Role))
+				id := encodeID(role.Db, role.Role)
 				result := req.NewListResult(ctx)
 				result.DisplayName = role.Role
 				result.Diagnostics.Append(result.Identity.Set(ctx, dbUserIdentityModel{ID: types.StringValue(id)})...)

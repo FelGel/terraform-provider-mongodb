@@ -2,11 +2,9 @@ package mongodb
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"sort"
-	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -28,11 +26,6 @@ var dbRolePrivilegeObjectType = types.ObjectType{AttrTypes: map[string]attr.Type
 	"actions":    types.ListType{ElemType: types.StringType},
 }}
 
-var dbRoleInheritedObjectType = types.ObjectType{AttrTypes: map[string]attr.Type{
-	"db":   types.StringType,
-	"role": types.StringType,
-}}
-
 type dbRoleResourceModel struct {
 	ID               types.String `tfsdk:"id"`
 	Database         types.String `tfsdk:"database"`
@@ -46,11 +39,6 @@ type dbRolePrivilegeModel struct {
 	Db         types.String `tfsdk:"db"`
 	Collection types.String `tfsdk:"collection"`
 	Actions    types.List   `tfsdk:"actions"`
-}
-
-type dbRoleInheritedModel struct {
-	Db   types.String `tfsdk:"db"`
-	Role types.String `tfsdk:"role"`
 }
 
 type dbRoleResource struct {
@@ -159,15 +147,9 @@ func (r *dbRoleResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 }
 
 func (r *dbRoleResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if req.ProviderData == nil {
-		return
+	if config, ok := providerConfig(req.ProviderData, &resp.Diagnostics); ok {
+		r.config = config
 	}
-	config, ok := req.ProviderData.(*MongoDatabaseConfiguration)
-	if !ok {
-		resp.Diagnostics.AddError("Unexpected provider data", fmt.Sprintf("expected *MongoDatabaseConfiguration, got %T", req.ProviderData))
-		return
-	}
-	r.config = config
 }
 
 func (r *dbRoleResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -185,7 +167,7 @@ func (r *dbRoleResource) Create(ctx context.Context, req resource.CreateRequest,
 
 	roleName := plan.Name.ValueString()
 	database := plan.Database.ValueString()
-	roleList, diags := inheritedFromSet(ctx, plan.InheritedRoles)
+	roleList, diags := rolesFromSet(ctx, plan.InheritedRoles)
 	resp.Diagnostics.Append(diags...)
 	privileges, diags := privilegesFromSet(ctx, plan.Privileges)
 	resp.Diagnostics.Append(diags...)
@@ -200,7 +182,7 @@ func (r *dbRoleResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
-	id := base64.StdEncoding.EncodeToString([]byte(database + "." + roleName))
+	id := encodeID(database, roleName)
 	var state dbRoleResourceModel
 	state.AuthRestrictions = plan.AuthRestrictions
 	if err := r.readRoleInto(client, id, &state); err != nil {
@@ -263,7 +245,7 @@ func (r *dbRoleResource) Update(ctx context.Context, req resource.UpdateRequest,
 
 	roleName := plan.Name.ValueString()
 	database := plan.Database.ValueString()
-	roleList, diags := inheritedFromSet(ctx, plan.InheritedRoles)
+	roleList, diags := rolesFromSet(ctx, plan.InheritedRoles)
 	resp.Diagnostics.Append(diags...)
 	privileges, diags := privilegesFromSet(ctx, plan.Privileges)
 	resp.Diagnostics.Append(diags...)
@@ -278,7 +260,7 @@ func (r *dbRoleResource) Update(ctx context.Context, req resource.UpdateRequest,
 		return
 	}
 
-	id := base64.StdEncoding.EncodeToString([]byte(database + "." + roleName))
+	id := encodeID(database, roleName)
 	var newState dbRoleResourceModel
 	newState.AuthRestrictions = plan.AuthRestrictions
 	if err := r.readRoleInto(client, id, &newState); err != nil {
@@ -330,20 +312,9 @@ func (r *dbRoleResource) readRoleInto(client *mongo.Client, id string, m *dbRole
 		return fmt.Errorf("role %q in database %q: %w", roleName, database, errNotFound)
 	}
 
-	inheritedValues := make([]attr.Value, 0, len(result.Roles[0].InheritedRoles))
-	for _, s := range result.Roles[0].InheritedRoles {
-		obj, diags := types.ObjectValue(dbRoleInheritedObjectType.AttrTypes, map[string]attr.Value{
-			"db":   types.StringValue(s.Db),
-			"role": types.StringValue(s.Role),
-		})
-		if diags.HasError() {
-			return fmt.Errorf("building inherited_role value")
-		}
-		inheritedValues = append(inheritedValues, obj)
-	}
-	inheritedSet, diags := types.SetValue(dbRoleInheritedObjectType, inheritedValues)
-	if diags.HasError() {
-		return fmt.Errorf("building inherited_role set")
+	inheritedSet, err := roleSetValue(result.Roles[0].InheritedRoles)
+	if err != nil {
+		return err
 	}
 
 	privilegeValues := make([]attr.Value, 0, len(result.Roles[0].Privileges))
@@ -383,23 +354,6 @@ func (r *dbRoleResource) readRoleInto(client *mongo.Client, id string, m *dbRole
 	return nil
 }
 
-func inheritedFromSet(ctx context.Context, set types.Set) ([]Role, diag.Diagnostics) {
-	var diags diag.Diagnostics
-	if set.IsNull() || set.IsUnknown() {
-		return nil, diags
-	}
-	var models []dbRoleInheritedModel
-	diags.Append(set.ElementsAs(ctx, &models, false)...)
-	if diags.HasError() {
-		return nil, diags
-	}
-	roles := make([]Role, 0, len(models))
-	for _, m := range models {
-		roles = append(roles, Role{Role: m.Role.ValueString(), Db: m.Db.ValueString()})
-	}
-	return roles, diags
-}
-
 func privilegesFromSet(ctx context.Context, set types.Set) ([]PrivilegeDto, diag.Diagnostics) {
 	var diags diag.Diagnostics
 	if set.IsNull() || set.IsUnknown() {
@@ -426,18 +380,9 @@ func privilegesFromSet(ctx context.Context, set types.Set) ([]PrivilegeDto, diag
 }
 
 func resourceDatabaseRoleParseId(id string) (string, string, error) {
-	result, errEncoding := base64.StdEncoding.DecodeString(id)
-
-	if errEncoding != nil {
-		return "", "", fmt.Errorf("unexpected format of ID Error : %s", errEncoding)
+	parts, err := ParseId(id, 2)
+	if err != nil {
+		return "", "", err
 	}
-	parts := strings.SplitN(string(result), ".", 2)
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return "", "", fmt.Errorf("unexpected format of ID (%s), expected database.roleName", id)
-	}
-
-	database := parts[0]
-	roleName := parts[1]
-
-	return roleName, database, nil
+	return parts[1], parts[0], nil
 }

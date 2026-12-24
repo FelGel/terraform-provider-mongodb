@@ -2,10 +2,7 @@ package mongodb
 
 import (
 	"context"
-	"encoding/base64"
-	"fmt"
 
-	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/list"
 	listschema "github.com/hashicorp/terraform-plugin-framework/list/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -36,31 +33,21 @@ func (r *dbIndexListResource) ListResourceConfigSchema(_ context.Context, _ list
 }
 
 func (r *dbIndexListResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if req.ProviderData == nil {
-		return
+	if config, ok := providerConfig(req.ProviderData, &resp.Diagnostics); ok {
+		r.config = config
 	}
-	config, ok := req.ProviderData.(*MongoDatabaseConfiguration)
-	if !ok {
-		resp.Diagnostics.AddError("Unexpected provider data", fmt.Sprintf("expected *MongoDatabaseConfiguration, got %T", req.ProviderData))
-		return
-	}
-	r.config = config
 }
 
 func (r *dbIndexListResource) List(ctx context.Context, req list.ListRequest, stream *list.ListResultsStream) {
 	client, err := MongoClientInit(ctx, r.config)
 	if err != nil {
-		var diags diag.Diagnostics
-		diags.AddError("Error connecting to database", err.Error())
-		stream.Results = list.ListResultsStreamDiagnostics(diags)
+		stream.Results = listError("Error connecting to database", err)
 		return
 	}
 
 	dbNames, err := client.ListDatabaseNames(ctx, bson.D{})
 	if err != nil {
-		var diags diag.Diagnostics
-		diags.AddError("Failed to list databases", err.Error())
-		stream.Results = list.ListResultsStreamDiagnostics(diags)
+		stream.Results = listError("Failed to list databases", err)
 		return
 	}
 
@@ -85,7 +72,7 @@ func (r *dbIndexListResource) List(ctx context.Context, req list.ListRequest, st
 					continue
 				}
 				for _, idx := range idxs {
-					id := base64.StdEncoding.EncodeToString([]byte(dbName + "." + coll + "." + idx.Name))
+					id := encodeID(dbName, coll, idx.Name)
 					result := req.NewListResult(ctx)
 					result.DisplayName = idx.Name
 					result.Diagnostics.Append(result.Identity.Set(ctx, dbUserIdentityModel{ID: types.StringValue(id)})...)
