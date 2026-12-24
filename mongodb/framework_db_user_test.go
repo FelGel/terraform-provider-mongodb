@@ -703,3 +703,43 @@ resource "mongodb_db_user" "test" {
 }
 `, iamARN, password)
 }
+
+// TestAccMongoDBUser_DeletedOutsideTerraform checks that a user dropped outside
+// Terraform is removed from state on refresh and recreated, instead of failing
+// the plan.
+func TestAccMongoDBUser_DeletedOutsideTerraform(t *testing.T) {
+	var userName = acctest.RandomWithPrefix("tf-acc-user")
+	var password = acctest.RandomWithPrefix("tf-acc-pwd")
+	var databaseName = acctest.RandomWithPrefix("tf-acc-db")
+	resourceName := "mongodb_db_user.test"
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckMongoDBUserDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccMongoDBUserBasic(databaseName, userName, password),
+				Check:  testAccCheckMongoDBUserExists(resourceName),
+			},
+			{
+				PreConfig: func() {
+					client, err := MongoClientInit(context.Background(), testAccMongoConfig())
+					if err != nil {
+						t.Fatalf("connecting to database: %s", err)
+					}
+					if err := client.Database(databaseName).RunCommand(context.Background(), bson.D{{Key: "dropUser", Value: userName}}).Err(); err != nil {
+						t.Fatalf("dropping user: %s", err)
+					}
+				},
+				Config: testAccMongoDBUserBasic(databaseName, userName, password),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(resourceName, plancheck.ResourceActionCreate),
+					},
+				},
+				Check: testAccCheckMongoDBUserExists(resourceName),
+			},
+		},
+	})
+}

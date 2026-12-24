@@ -3,6 +3,7 @@ package mongodb
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -202,6 +203,10 @@ func (r *dbIndexResource) Read(ctx context.Context, req resource.ReadRequest, re
 	}
 
 	if err := r.readIndexInto(client, &state); err != nil {
+		if errors.Is(err, errNotFound) {
+			removeMissing(ctx, resp, err)
+			return
+		}
 		resp.Diagnostics.AddError("Error reading index", err.Error())
 		return
 	}
@@ -412,7 +417,7 @@ func (r *dbIndexResource) readIndexInto(client *mongo.Client, m *dbIndexResource
 	}
 
 	if !found {
-		return fmt.Errorf("index %q does not exist on collection %q in database %q", indexName, collectionName, db)
+		return fmt.Errorf("index %q on collection %q in database %q: %w", indexName, collectionName, db, errNotFound)
 	}
 
 	keysList, diags := types.ListValue(dbIndexKeyObjectType, keyValues)

@@ -1,10 +1,15 @@
 package mongodb
 
 import (
+	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
 
 func ParseId(id string, expectedParts int) ([]string, error) {
@@ -27,3 +32,14 @@ func ParseId(id string, expectedParts int) ([]string, error) {
 }
 
 var iamARNRegex = regexp.MustCompile(`^arn:aws:iam::\d{12}:(user|role)/[\w+=,.@/-]+$`)
+
+// errNotFound marks a read of a user, role, collection or index that no longer
+// exists in MongoDB.
+var errNotFound = errors.New("does not exist")
+
+// removeMissing drops a resource whose object was deleted outside Terraform
+// from state, so the next plan recreates it instead of failing.
+func removeMissing(ctx context.Context, resp *resource.ReadResponse, err error) {
+	tflog.Warn(ctx, "Removing resource from state: not found in MongoDB", map[string]any{"error": err.Error()})
+	resp.State.RemoveResource(ctx)
+}
