@@ -356,14 +356,14 @@ func MongoClientInit(ctx context.Context, conf *MongoDatabaseConfiguration) (*mo
 	// In MongoDB driver v2, mongo.Connect() no longer accepts a context parameter
 	client, err := mongo.Connect(opts)
 	if err != nil {
-		return nil, fmt.Errorf("connecting to MongoDB at %v: %w", opts.Hosts, err)
+		return nil, fmt.Errorf("connecting to %s: %w", mongoTarget(opts), err)
 	}
 	pingCtx, cancel := context.WithTimeout(ctx, conf.MaxConnLifetime*time.Second)
 	defer cancel()
 	// client.Connect is deprecated, already connected by mongo.Connect above
 	if err := client.Ping(pingCtx, nil); err != nil {
 		_ = client.Disconnect(context.WithoutCancel(ctx))
-		return nil, fmt.Errorf("connecting to MongoDB at %v: %w", opts.Hosts, err)
+		return nil, fmt.Errorf("connecting to %s: %w", mongoTarget(opts), err)
 	}
 	tflog.Debug(ctx, "Connected to MongoDB", fields)
 	conf.client = client
@@ -406,4 +406,12 @@ type MongoDatabaseConfiguration struct {
 
 	mu     sync.Mutex
 	client *mongo.Client
+}
+
+// mongoTarget names the hosts being connected to, for error messages.
+func mongoTarget(opts *options.ClientOptions) string {
+	if len(opts.Hosts) == 0 {
+		return "MongoDB"
+	}
+	return "MongoDB at " + strings.Join(opts.Hosts, ",")
 }
