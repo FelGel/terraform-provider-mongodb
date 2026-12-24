@@ -3,6 +3,7 @@ package mongodb
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -330,6 +331,10 @@ func (r *dbUserResource) Read(ctx context.Context, req resource.ReadRequest, res
 
 	prevPassword := knownOrEmpty(state.Password)
 	if err := r.readUserInto(client, state.ID.ValueString(), &state); err != nil {
+		if errors.Is(err, errNotFound) {
+			removeMissing(ctx, resp, err)
+			return
+		}
 		resp.Diagnostics.AddError("Error reading user", err.Error())
 		return
 	}
@@ -442,7 +447,7 @@ func (r *dbUserResource) readUserInto(client *mongo.Client, id string, m *dbUser
 		return fmt.Errorf("reading user %q in database %q: %w", userName, database, err)
 	}
 	if len(result.Users) == 0 {
-		return fmt.Errorf("user %q does not exist in database %q", userName, database)
+		return fmt.Errorf("user %q in database %q: %w", userName, database, errNotFound)
 	}
 
 	roleValues := make([]attr.Value, 0, len(result.Users[0].Roles))

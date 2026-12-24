@@ -3,6 +3,7 @@ package mongodb
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -155,6 +156,10 @@ func (r *dbCollectionResource) Read(ctx context.Context, req resource.ReadReques
 	// deletion_protection is a client-side flag, not stored in mongo; preserve it.
 	prevDeletionProtection := state.DeletionProtection
 	if err := r.readCollectionInto(client, state.ID.ValueString(), &state); err != nil {
+		if errors.Is(err, errNotFound) {
+			removeMissing(ctx, resp, err)
+			return
+		}
 		resp.Diagnostics.AddError("Error reading collection", err.Error())
 		return
 	}
@@ -250,7 +255,10 @@ func (r *dbCollectionResource) readCollectionInto(client *mongo.Client, id strin
 	}
 	defer func() { _ = cursor.Close(context.Background()) }()
 	if !cursor.Next(context.Background()) {
-		return fmt.Errorf("collection %q does not exist in database %q", collectionName, db)
+		if err := cursor.Err(); err != nil {
+			return fmt.Errorf("listing collections in database %q: %w", db, err)
+		}
+		return fmt.Errorf("collection %q in database %q: %w", collectionName, db, errNotFound)
 	}
 
 	var collectionSpec *mongo.CollectionSpecification

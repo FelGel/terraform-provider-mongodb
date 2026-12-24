@@ -3,6 +3,7 @@ package mongodb
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -224,6 +225,10 @@ func (r *dbRoleResource) Read(ctx context.Context, req resource.ReadRequest, res
 	}
 
 	if err := r.readRoleInto(client, state.ID.ValueString(), &state); err != nil {
+		if errors.Is(err, errNotFound) {
+			removeMissing(ctx, resp, err)
+			return
+		}
 		resp.Diagnostics.AddError("Error reading role", err.Error())
 		return
 	}
@@ -322,7 +327,7 @@ func (r *dbRoleResource) readRoleInto(client *mongo.Client, id string, m *dbRole
 		return fmt.Errorf("reading role %q in database %q: %w", roleName, database, err)
 	}
 	if len(result.Roles) == 0 {
-		return fmt.Errorf("role %q does not exist in database %q", roleName, database)
+		return fmt.Errorf("role %q in database %q: %w", roleName, database, errNotFound)
 	}
 
 	inheritedValues := make([]attr.Value, 0, len(result.Roles[0].InheritedRoles))
