@@ -195,3 +195,24 @@ func TestClientOptionsKeepsConnectionStringOptions(t *testing.T) {
 		t.Errorf("replicaSet was not applied: %v", opts.ReplicaSet)
 	}
 }
+
+// TestMongoClientInitErrorsRedactCredentials checks that connection string
+// errors from the driver don't repeat the password in the connection string.
+func TestMongoClientInitErrorsRedactCredentials(t *testing.T) {
+	for _, cs := range []string{
+		"mongodb://user:uri-secret%zz@h:27017",
+		"mongodb://user:uri-secret@h:notaport",
+		"mongodb://user:uri-secret@h/?ssl=maybe",
+		"mongodb+srv://user:uri-secret@h:27017",
+	} {
+		conf := &MongoDatabaseConfiguration{Config: &ClientConfig{ConnectionString: cs}, MaxConnLifetime: 1}
+		_, err := MongoClientInit(t.Context(), conf)
+		if err == nil {
+			t.Fatalf("MongoClientInit(%q): expected an error", cs)
+		}
+		if strings.Contains(err.Error(), "uri-secret") {
+			t.Errorf("MongoClientInit(%q) error leaks the password: %v", cs, err)
+		}
+		t.Logf("%s => %v", cs, err)
+	}
+}
