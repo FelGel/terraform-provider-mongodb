@@ -158,3 +158,40 @@ func TestConnectionLogFieldsOmitCredentials(t *testing.T) {
 		t.Errorf("log fields should name the host: %s", got)
 	}
 }
+
+// TestClientOptionsKeepsConnectionStringOptions checks that the provider's URI
+// options are appended to a connection string without corrupting the options
+// and database it already has.
+func TestClientOptionsKeepsConnectionStringOptions(t *testing.T) {
+	cases := []struct {
+		name, uri, want string
+	}{
+		{"hosts only", "mongodb://h:27017", "mongodb://h:27017/?retrywrites=true&replicaSet=rs"},
+		{"trailing slash", "mongodb://h:27017/", "mongodb://h:27017/?retrywrites=true&replicaSet=rs"},
+		{"database", "mongodb://h:27017/db", "mongodb://h:27017/db?retrywrites=true&replicaSet=rs"},
+		{"options", "mongodb://u:p@h1:1,h2:2/db?authSource=admin", "mongodb://u:p@h1:1,h2:2/db?authSource=admin&retrywrites=true&replicaSet=rs"},
+		{"empty query", "mongodb://h/?", "mongodb://h/?retrywrites=true&replicaSet=rs"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := appendURIOptions(tc.uri, "retrywrites=true&replicaSet=rs"); got != tc.want {
+				t.Errorf("appendURIOptions(%q) = %q, want %q", tc.uri, got, tc.want)
+			}
+		})
+	}
+
+	c := &ClientConfig{ConnectionString: "mongodb://u:p@h:27017/db?authSource=other", RetryWrites: false, ReplicaSet: "rs0"}
+	opts, err := c.clientOptions()
+	if err != nil {
+		t.Fatalf("clientOptions: %v", err)
+	}
+	if opts.Auth == nil || opts.Auth.AuthSource != "other" {
+		t.Errorf("authSource from the connection string was not kept: %+v", opts.Auth)
+	}
+	if opts.RetryWrites == nil || *opts.RetryWrites {
+		t.Errorf("retrywrites=false was not applied: %v", opts.RetryWrites)
+	}
+	if opts.ReplicaSet == nil || *opts.ReplicaSet != "rs0" {
+		t.Errorf("replicaSet was not applied: %v", opts.ReplicaSet)
+	}
+}

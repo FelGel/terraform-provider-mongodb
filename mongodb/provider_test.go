@@ -2,6 +2,7 @@ package mongodb
 
 import (
 	"os"
+	"sync"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
@@ -14,9 +15,10 @@ var testAccProtoV6ProviderFactories = map[string]func() (tfprotov6.ProviderServe
 	"mongodb": providerserver.NewProtocol6WithError(NewFrameworkProvider()),
 }
 
-// testAccMongoConfig builds a client config from the test environment, for
-// check functions that talk to MongoDB directly.
-func testAccMongoConfig() *MongoDatabaseConfiguration {
+// testAccMongoConfig returns a client config built from the test environment,
+// for check functions that talk to MongoDB directly. It is shared so that the
+// checks reuse one client instead of opening a connection pool each.
+var testAccMongoConfig = sync.OnceValue(func() *MongoDatabaseConfiguration {
 	return &MongoDatabaseConfiguration{
 		Config: &ClientConfig{
 			Host:     getEnvWithDefault("MONGO_HOST", "127.0.0.1"),
@@ -27,7 +29,7 @@ func testAccMongoConfig() *MongoDatabaseConfiguration {
 		},
 		MaxConnLifetime: 10,
 	}
-}
+})
 
 func testAccPreCheck(t *testing.T) {
 	if os.Getenv("MONGO_HOST") == "" && os.Getenv("TF_ACC") == "1" {
