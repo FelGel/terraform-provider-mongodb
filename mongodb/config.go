@@ -67,21 +67,15 @@ type SingleResultGetUser struct {
 		User       string   `json:"user"`
 		Db         string   `json:"db"`
 		Mechanisms []string `json:"mechanisms"`
-		Roles      []struct {
-			Role string `json:"role"`
-			Db   string `json:"db"`
-		} `json:"roles"`
+		Roles      []Role   `json:"roles"`
 	} `json:"users"`
 }
 type SingleResultGetRole struct {
 	Roles []struct {
 		Role           string `json:"role"`
 		Db             string `json:"db"`
-		InheritedRoles []struct {
-			Role string `json:"role"`
-			Db   string `json:"db"`
-		} `json:"inheritedRoles"`
-		Privileges []struct {
+		InheritedRoles []Role `json:"inheritedRoles"`
+		Privileges     []struct {
 			Resource struct {
 				Db         string `json:"db"`
 				Collection string `json:"collection"`

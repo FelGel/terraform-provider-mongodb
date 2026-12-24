@@ -2,7 +2,6 @@ package mongodb
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 
@@ -90,15 +89,9 @@ func (r *dbCollectionResource) Schema(_ context.Context, _ resource.SchemaReques
 }
 
 func (r *dbCollectionResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if req.ProviderData == nil {
-		return
+	if config, ok := providerConfig(req.ProviderData, &resp.Diagnostics); ok {
+		r.config = config
 	}
-	config, ok := req.ProviderData.(*MongoDatabaseConfiguration)
-	if !ok {
-		resp.Diagnostics.AddError("Unexpected provider data", fmt.Sprintf("expected *MongoDatabaseConfiguration, got %T", req.ProviderData))
-		return
-	}
-	r.config = config
 }
 
 func (r *dbCollectionResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -130,7 +123,7 @@ func (r *dbCollectionResource) Create(ctx context.Context, req resource.CreateRe
 		}
 	}
 
-	id := base64.StdEncoding.EncodeToString([]byte(db + "." + collectionName))
+	id := encodeID(db, collectionName)
 	state := plan
 	if err := r.readCollectionInto(client, id, &state); err != nil {
 		resp.Diagnostics.AddError("Error reading collection after create", err.Error())

@@ -2,7 +2,6 @@ package mongodb
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"strconv"
@@ -148,15 +147,9 @@ func (r *dbIndexResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 }
 
 func (r *dbIndexResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if req.ProviderData == nil {
-		return
+	if config, ok := providerConfig(req.ProviderData, &resp.Diagnostics); ok {
+		r.config = config
 	}
-	config, ok := req.ProviderData.(*MongoDatabaseConfiguration)
-	if !ok {
-		resp.Diagnostics.AddError("Unexpected provider data", fmt.Sprintf("expected *MongoDatabaseConfiguration, got %T", req.ProviderData))
-		return
-	}
-	r.config = config
 }
 
 func (r *dbIndexResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -180,7 +173,7 @@ func (r *dbIndexResource) Create(ctx context.Context, req resource.CreateRequest
 		return
 	}
 
-	plan.ID = types.StringValue(base64.StdEncoding.EncodeToString([]byte(strings.Join([]string{db, collectionName, indexName}, "."))))
+	plan.ID = types.StringValue(encodeID(db, collectionName, indexName))
 	if err := r.readIndexInto(client, &plan); err != nil {
 		resp.Diagnostics.AddError("Error reading index after create", err.Error())
 		return

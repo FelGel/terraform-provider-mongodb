@@ -2,15 +2,12 @@ package mongodb
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/resourcevalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
-	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -24,11 +21,6 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
-
-var dbUserRoleObjectType = types.ObjectType{AttrTypes: map[string]attr.Type{
-	"db":   types.StringType,
-	"role": types.StringType,
-}}
 
 type dbUserResourceModel struct {
 	ID                types.String `tfsdk:"id"`
@@ -45,11 +37,6 @@ type dbUserResourceModel struct {
 type authRestrictionModel struct {
 	ClientSource  types.List `tfsdk:"client_source"`
 	ServerAddress types.List `tfsdk:"server_address"`
-}
-
-type dbUserRoleModel struct {
-	Db   types.String `tfsdk:"db"`
-	Role types.String `tfsdk:"role"`
 }
 
 type dbUserResource struct {
@@ -169,15 +156,9 @@ func (r *dbUserResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 }
 
 func (r *dbUserResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if req.ProviderData == nil {
-		return
+	if config, ok := providerConfig(req.ProviderData, &resp.Diagnostics); ok {
+		r.config = config
 	}
-	config, ok := req.ProviderData.(*MongoDatabaseConfiguration)
-	if !ok {
-		resp.Diagnostics.AddError("Unexpected provider data", fmt.Sprintf("expected *MongoDatabaseConfiguration, got %T", req.ProviderData))
-		return
-	}
-	r.config = config
 }
 
 // ConfigValidators nudges practitioners toward the write-only password when the
@@ -303,7 +284,7 @@ func (r *dbUserResource) Create(ctx context.Context, req resource.CreateRequest,
 		}
 	}
 
-	id := base64.StdEncoding.EncodeToString([]byte(database + "." + userName))
+	id := encodeID(database, userName)
 	var state dbUserResourceModel
 	state.Password = knownOrEmpty(plan.Password)
 	state.PasswordWOVersion = plan.PasswordWOVersion
@@ -393,7 +374,7 @@ func (r *dbUserResource) Update(ctx context.Context, req resource.UpdateRequest,
 		return
 	}
 
-	id := base64.StdEncoding.EncodeToString([]byte(database + "." + userName))
+	id := encodeID(database, userName)
 	var state dbUserResourceModel
 	state.Password = knownOrEmpty(plan.Password)
 	state.PasswordWOVersion = plan.PasswordWOVersion
@@ -450,20 +431,9 @@ func (r *dbUserResource) readUserInto(client *mongo.Client, id string, m *dbUser
 		return fmt.Errorf("user %q in database %q: %w", userName, database, errNotFound)
 	}
 
-	roleValues := make([]attr.Value, 0, len(result.Users[0].Roles))
-	for _, role := range result.Users[0].Roles {
-		obj, diags := types.ObjectValue(dbUserRoleObjectType.AttrTypes, map[string]attr.Value{
-			"db":   types.StringValue(role.Db),
-			"role": types.StringValue(role.Role),
-		})
-		if diags.HasError() {
-			return fmt.Errorf("building role value")
-		}
-		roleValues = append(roleValues, obj)
-	}
-	roleSet, diags := types.SetValue(dbUserRoleObjectType, roleValues)
-	if diags.HasError() {
-		return fmt.Errorf("building role set")
+	roleSet, err := roleSetValue(result.Users[0].Roles)
+	if err != nil {
+		return err
 	}
 
 	m.ID = types.StringValue(id)
@@ -500,23 +470,6 @@ func appendAuthRestrictionsOnUpdate(cmd bson.D, planRestrictions, priorRestricti
 	default:
 		return cmd
 	}
-}
-
-func rolesFromSet(ctx context.Context, set types.Set) ([]Role, diag.Diagnostics) {
-	var diags diag.Diagnostics
-	if set.IsNull() || set.IsUnknown() {
-		return nil, diags
-	}
-	var models []dbUserRoleModel
-	diags.Append(set.ElementsAs(ctx, &models, false)...)
-	if diags.HasError() {
-		return nil, diags
-	}
-	roles := make([]Role, 0, len(models))
-	for _, m := range models {
-		roles = append(roles, Role{Role: m.Role.ValueString(), Db: m.Db.ValueString()})
-	}
-	return roles, diags
 }
 
 // authRestrictionsFromSet builds the MongoDB authenticationRestrictions array
@@ -585,20 +538,11 @@ func validateDBUserDiff(authMechanism, password string) error {
 }
 
 func resourceDatabaseUserParseId(id string) (string, string, error) {
-	result, errEncoding := base64.StdEncoding.DecodeString(id)
-
-	if errEncoding != nil {
-		return "", "", fmt.Errorf("unexpected format of ID Error : %s", errEncoding)
+	parts, err := ParseId(id, 2)
+	if err != nil {
+		return "", "", err
 	}
-	parts := strings.SplitN(string(result), ".", 2)
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return "", "", fmt.Errorf("unexpected format of ID (%s), expected attribute1.attribute2", id)
-	}
-
-	database := parts[0]
-	userName := parts[1]
-
-	return userName, database, nil
+	return parts[1], parts[0], nil
 }
 
 // validDBUserAuthMechanism reports whether auth_mechanism is supported on a
