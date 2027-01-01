@@ -1,4 +1,4 @@
-FROM mongo:8.0.38
+FROM mongo:8.0.40
 
 COPY scripts /home/mongodb/scripts
 
