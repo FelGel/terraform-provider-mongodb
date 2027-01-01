@@ -7,7 +7,7 @@ networks:
 services:
   mongo:
     container_name: mongo
-    image: mongo:7.0.48
+    image: mongo:7.0.50
     restart: always
     environment:
       - MONGODB_USER:root
