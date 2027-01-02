@@ -1,71 +1,95 @@
-# Terraform Provider Mongodb
-![GitHub go.mod Go version](https://img.shields.io/github/go-mod/go-version/FelGel/terraform-provider-mongodb?logo=go&style=flat-square)
-![GitHub release (latest by date)](https://img.shields.io/github/v/release/FelGel/terraform-provider-mongodb?logo=git&style=flat-square)
-![GitHub](https://img.shields.io/github/license/FelGel/terraform-provider-mongodb?color=yellow&style=flat-square)
-![GitHub Workflow Status](https://img.shields.io/github/workflow/status/FelGel/terraform-provider-mongodb/golangci?logo=github&style=flat-square)
-![GitHub issues](https://img.shields.io/github/issues/FelGel/terraform-provider-mongodb?logo=github&style=flat-square)
+# Terraform Provider for MongoDB
 
-This repository is a Terraform Mongodb for [Terraform](https://www.terraform.io).
+[![Terraform Registry](https://img.shields.io/badge/terraform-registry-blueviolet)](https://registry.terraform.io/providers/FelGel/mongodb/latest)
+[![Release](https://img.shields.io/github/v/release/FelGel/terraform-provider-mongodb)](https://github.com/FelGel/terraform-provider-mongodb/releases)
+[![Tests](https://github.com/FelGel/terraform-provider-mongodb/actions/workflows/test.yml/badge.svg)](https://github.com/FelGel/terraform-provider-mongodb/actions/workflows/test.yml)
 
-### Requirements
+Manage [MongoDB](https://www.mongodb.com/) users, roles, collections and indexes with Terraform. Connects directly to the database, so it works with self-hosted MongoDB and Amazon DocumentDB. Supports TLS, X.509 and OIDC authentication.
 
-- [Terraform](https://www.terraform.io/downloads.html) >= 0.13
-- [Go](https://golang.org/doc/install) >= 1.25
+[Documentation](https://registry.terraform.io/providers/FelGel/mongodb/latest/docs) | [Releases](https://github.com/FelGel/terraform-provider-mongodb/releases) | [Issues](https://github.com/FelGel/terraform-provider-mongodb/issues)
 
-### Installation
+## Usage
 
-1. Clone the repository
-1. Enter the repository directory
-1. Build the provider using the `make install` command:
+```terraform
+terraform {
+  required_providers {
+    mongodb = {
+      source  = "FelGel/mongodb"
+      version = "~> 3.0"
+    }
+  }
+}
 
-````bash
-git clone https://github.com/FelGel/terraform-provider-mongodb
-cd terraform-provider-mongodb
-make install
-````
+provider "mongodb" {
+  host          = "127.0.0.1"
+  port          = "27017"
+  username      = "root"
+  password      = var.mongodb_password
+  auth_database = "admin"
+}
 
-### To test locally 
+variable "mongodb_password" {
+  type      = string
+  sensitive = true
+}
 
-**1.1: create mongo image  with ssl**
+variable "app_password" {
+  type      = string
+  sensitive = true
+}
 
+resource "mongodb_db_collection" "orders" {
+  db   = "shop"
+  name = "orders"
+}
 
-````bash
-cd docker/docker-mongo-ssl
-docker build -t mongo-local .
-````
-**1.2: create ssl for localhost**
+resource "mongodb_db_user" "app" {
+  auth_database = "shop"
+  name          = "app"
+  password      = var.app_password
 
+  role {
+    role = "readWrite"
+    db   = "shop"
+  }
+}
+```
 
-*follow the instruction in this link*
+## Authentication
 
-https://ritesh-yadav.github.io/tech/getting-valid-ssl-certificate-for-localhost-from-letsencrypt/
+| Method | Documentation |
+|---|---|
+| Username and password | Arguments above, or `MONGO_HOST`, `MONGO_PORT`, `MONGO_USR` and `MONGO_PWD` |
+| TLS with a CA certificate | [Example](docs/index.md#tls-with-a-ca-certificate) |
+| X.509 client certificate | [Example](docs/index.md#x509-client-certificate-authentication) |
+| OIDC | [Example](docs/index.md#connecting-with-mongodb-oidc) |
 
+There is also a complete [Amazon DocumentDB example](examples/documentDB/).
 
-````bash
-nano /etc/hosts
-127.0.0.1   kaginar.herokuapp.com   ### add this line 
-````
+## Resources and data sources
 
+**Resources:** [`mongodb_db_collection`](docs/resources/db_collection.md), [`mongodb_db_index`](docs/resources/db_index.md), [`mongodb_db_role`](docs/resources/db_role.md), [`mongodb_db_user`](docs/resources/db_user.md)
 
-**1.3: start the docker-compose**
-````bash
-cd docker
-docker-compose up -d
-````
-**1.4 : create admin user in mongo**
+## Requirements
 
-````bash
-$ docker exec -it mongo -c mongo
-> use admin
-> db.createUser({ user: "root" , pwd: "root", roles: ["userAdminAnyDatabase", "dbAdminAnyDatabase", "readWriteAnyDatabase"]})
-````
-**2: Build the provider**
+- [Terraform](https://developer.hashicorp.com/terraform/install) 1.0 or later
+- MongoDB. Acceptance tests run against 7.0 and 8.0
 
-follow the [Installation](#Installation)
+## Development
 
-**3: Use the provider**
+You need [Go](https://go.dev/doc/install), at the version in `go.mod`.
 
-````bash
-cd mongodb
-make apply
-````
+```sh
+make build     # build the provider
+make generate  # regenerate docs/
+```
+
+See [TESTING.md](TESTING.md) for how to run the acceptance tests against MongoDB in Docker.
+
+## Credits
+
+Originally created by [Kaginari](https://github.com/Kaginari) as [Kaginari/terraform-provider-mongodb](https://github.com/Kaginari/terraform-provider-mongodb). Thank you to everyone who has contributed.
+
+## License
+
+[MIT](LICENSE)
